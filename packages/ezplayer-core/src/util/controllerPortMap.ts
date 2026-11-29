@@ -52,6 +52,8 @@ export interface PortMapString {
     colorOrder?: string;
     brightness?: number;
     gamma?: number;
+    nullPixels?: number;
+    endNullPixels?: number;
 }
 
 /** One renderable box: a model spanning `span` port rows starting at `firstPort`,
@@ -248,6 +250,8 @@ export function expandIntentStrings(intents: ControllerModelIntent[]): PortMapSt
                 ...(mi.colorOrder !== undefined ? { colorOrder: mi.colorOrder } : {}),
                 ...(mi.brightness !== undefined ? { brightness: mi.brightness } : {}),
                 ...(mi.gamma !== undefined ? { gamma: mi.gamma } : {}),
+                ...(mi.nullPixels !== undefined ? { nullPixels: mi.nullPixels } : {}),
+                ...(mi.endNullPixels !== undefined ? { endNullPixels: mi.endNullPixels } : {}),
             });
         }
     }

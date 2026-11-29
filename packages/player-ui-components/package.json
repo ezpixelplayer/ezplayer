@@ -25,7 +25,7 @@
         }
     },
     "scripts": {
-        "build": "tsup",
+        "build": "tsc --noEmit && tsup",
         "lint": "eslint .",
         "lint:fix": "eslint --fix .",
         "test": "vitest",
