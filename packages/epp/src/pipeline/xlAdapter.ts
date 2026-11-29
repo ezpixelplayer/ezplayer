@@ -25,6 +25,34 @@ function rolesFromChannelRoles(roles: ChannelRole[] | undefined): ChannelRoleSpe
     return roles.map((r) => ({ offset: r.offset, kind: r.kind, tint: r.tint }));
 }
 
+/**
+ * A model's xLights dimming curve as the one gamma and brightness the maps
+ * work with.  A curve given per color (red, green and blue, no "all") is
+ * stood in for by the average of the three: the frames then come in with that
+ * much undone and go out with the same put back, so what a sequence sends
+ * keeps its exact per-color curve, and what the player makes itself (a test
+ * pattern, an overlay) gets a curve close to it.
+ */
+export function dimmingCurveOf(
+    m: XlModelChannelInfo,
+    c?: GetNodeResult,
+): { gamma: number; brightness: number; perColor: boolean } {
+    const all = { gamma: m.gamma, brightness: m.brightness, perColor: false };
+    const cp = c?.colorProfile;
+    if (!cp || (m.gamma ?? 1) !== 1 || (m.brightness ?? 1) !== 1) return all;
+    const gammas = [cp.rGamma, cp.gGamma, cp.bGamma];
+    const brights = [cp.rBrightness, cp.gBrightness, cp.bBrightness];
+    if (![...gammas, ...brights].some((v) => v !== undefined)) return all;
+    const mean = (vs: (number | undefined)[], ok: (v: number) => boolean) =>
+        vs.reduce((a: number, v) => a + (typeof v === 'number' && ok(v) ? v : 1), 0) / vs.length;
+    const round = (v: number) => Math.round(v * 1000) / 1000;
+    return {
+        gamma: round(mean(gammas, (v) => v > 0)),
+        brightness: round(Math.min(1, mean(brights, (v) => v >= 0))),
+        perColor: true,
+    };
+}
+
 /** True when a model type is laid out as a 2D grid worth storing row-major. */
 function isGridType(displayAs: string | undefined): boolean {
     const d = (displayAs ?? '').toLowerCase();
@@ -94,14 +122,16 @@ export function layoutSpecsFromXlights(
         const c = coords?.get(m.name);
         const cpn = Math.max(1, Math.round(m.channelCount / m.nodeCount));
         const roles = rolesFromChannelRoles(c?.channelRoles) ?? rolesFromRgbOffsets(m);
+        const curve = dimmingCurveOf(m, c);
         const spec: LayoutModelSpec = {
             name: m.name,
             startChannel: m.startChannel - 1,
             nodeCount: m.nodeCount,
             channelsPerNode: cpn,
             roles,
-            gamma: m.gamma,
-            brightness: m.brightness,
+            gamma: curve.gamma,
+            brightness: curve.brightness,
+            ...(curve.perColor ? { curvePerColor: true } : {}),
             outputGamma: m.controllerConnection?.gamma,
             outputBrightness: m.controllerConnection?.brightness !== undefined ? m.controllerConnection.brightness / 100 : undefined,
             outputColorOrder: m.controllerConnection?.colorOrder,

@@ -93,7 +93,9 @@ function fnv1aBytes(b: Uint8Array): number {
 }
 
 export interface ComposeArgs {
+    /** The main sequence's frame. */
     fg?: Uint8Array;
+    /** The background sequence's frame; on its own when the main sequence has none. */
     bg?: Uint8Array;
     bgMode?: BlendMode;
     /** 0..1 global brightness applied to every pixel node. */
@@ -151,6 +153,10 @@ export class PixelPipeline {
     /** Rewired model runs, at the absolute 1-based channels the wiring plan gave them. */
     private wired: WiredRun[] = [];
     private skipModels: string[] = [];
+    /** Byte ranges of the frame the main sequence is kept out of: [start, end) pairs. */
+    private muted: number[] = [];
+    /** The dimming curve the layout has for each model. */
+    private curves = new Map<string, { gamma: number; brightness: number; perColor: boolean }>();
     /** What the output worker currently runs, so an unchanged configuration is not resent. */
     private pushedKey = JSON.stringify([{}, [], []]);
     /** Models and submodels a test can be aimed at. */
@@ -184,6 +190,12 @@ export class PixelPipeline {
         this.output.onLog = opts.log;
         this.output.onSenderStats = (stats) => (this.latestSenderStats = stats);
         this.pinnedDescriptor = descriptorFromSpecs(specs, Math.max(opts.nChannels, layout.totalChannels));
+        for (const s of specs)
+            this.curves.set(s.name, {
+                gamma: s.gamma ?? 1,
+                brightness: s.brightness ?? 1,
+                perColor: !!s.curvePerColor,
+            });
         this.pinnedDescriptor.fingerprint = descriptorHash(this.pinnedDescriptor);
         // Pattern leases render on the GPU when this thread can open a GL context.
         this.overlays = new OverlayManager(layout, specs, { patternBackend: gpuPatternBackend((level, msg) => opts.log(level, msg)) });
@@ -287,22 +299,38 @@ export class PixelPipeline {
         this.overlaySocket = sock;
     }
 
-    /** Idle frames can go slower unless an overlay or a test pattern is running. */
-    idleIntervalMs(fallback: number): number {
-        return this.overlays.size > 0 || this.test ? Math.min(fallback, 50) : fallback;
+    /** Idle frames go slowly (`fallback`) unless an overlay or a test pattern is running (`activeMs`). */
+    idleIntervalMs(fallback: number, activeMs: number): number {
+        return this.overlays.size > 0 || this.test ? Math.min(fallback, activeMs) : fallback;
     }
 
     /**
-     * Set the per-model output trims (the tweak layer) and the rewired model
-     * runs, and recompile the controller outputs over them. The preview
-     * export is left as renderer intent in xLights channel space. Takes
-     * effect on the next frame.
+     * Set the per-model output settings (the tweak layer) and the rewired
+     * model runs, and recompile the controller outputs over them. The preview
+     * export is left as the frame is (string type order, no dimming curve, no
+     * profile). Takes effect on the next frame.
      */
-    configureOutputs(cfg: { adjust: Record<string, OutputModelAdjust>; strings: WiredRun[]; skipModels: string[] }) {
+    configureOutputs(cfg: {
+        adjust: Record<string, OutputModelAdjust>;
+        strings: WiredRun[];
+        skipModels: string[];
+        /** Models the main sequence is kept out of; the background sequence, overlays and tests still light them. */
+        ignoreSequence?: string[];
+    }) {
         this.adjust = cfg.adjust;
         this.wired = cfg.strings;
         this.skipModels = cfg.skipModels;
+        const names = new Set(cfg.ignoreSequence ?? []);
+        const stride = this.layout.pixelStride;
+        this.muted = this.layout.models
+            .filter((m) => names.has(m.name) && m.nodeStart >= 0)
+            .flatMap((m) => [m.nodeStart * stride, (m.nodeStart + m.nodeCount) * stride]);
         this.pushOutputs();
+    }
+
+    /** The xLights dimming curve the layout has for a model. */
+    dimmingCurve(model: string): { gamma: number; brightness: number; perColor: boolean } | undefined {
+        return this.curves.get(model);
     }
 
     private pushOutputs() {
@@ -420,7 +448,8 @@ export class PixelPipeline {
             id: '<preview>',
             channelStart: 0,
             channelCount: opts.nChannels,
-            policy: 'controller',
+            // The frame as it is. The viewers are told the models have no curve to undo (see viewerCoords).
+            policy: 'intent',
         };
         const omap = compileOutputMap(layout, [...outputSpecs, legacySpec]);
         const legacyOutput = omap.outputs[omap.outputs.length - 1];
@@ -505,6 +534,8 @@ export class PixelPipeline {
         let black = false;
         if (a.fg) {
             bytes.set(a.fg.subarray(0, L.frameBytes));
+            // Models set to ignore the main sequence go dark here, ahead of everything else that may light them.
+            for (let i = 0; i < this.muted.length; i += 2) bytes.fill(0, this.muted[i], this.muted[i + 1]);
             if (a.bg) {
                 const mode = a.bgMode ?? 0;
                 blendNodes(mode, bytes, a.bg, stride, 0, L.nodeCount, 255, L.xMeaning === 2);

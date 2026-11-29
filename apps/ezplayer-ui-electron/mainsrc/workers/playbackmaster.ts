@@ -1922,6 +1922,18 @@ let curPlaylists: PlaylistRecord[] | undefined = undefined;
 let curSchedule: ScheduledPlaylist[] | undefined = undefined;
 let modelRecs: ModelRec[] | undefined = undefined;
 let controllerStates: ControllerState[] | undefined = undefined;
+/**
+ * A model as the viewers are given it.  The viewers can undo an xLights dimming
+ * curve baked into the data they are fed, which they need for a file played
+ * straight (the cloud, an older player).  The data this player feeds them has
+ * no curve in it: the curve is undone on the way in and applied once, on the
+ * way out to the controllers.  So the viewers are told gamma 1 at full
+ * brightness, and correct nothing.
+ */
+function viewerCoords(nr: GetNodeResult): GetNodeResult {
+    return nr.colorProfile ? { ...nr, colorProfile: { ...nr.colorProfile, allGamma: 1, allBrightness: 1 } } : nr;
+}
+
 let modelCoordinates: Map<string, GetNodeResult> | undefined = undefined;
 let modelCoordinates2D: Map<string, GetNodeResult> | undefined = undefined;
 let modelSubModels = new Map<string, SubModelResult[]>();
@@ -2116,11 +2128,11 @@ async function loadXmlCoordinates() {
             // model and surfaces the Active flag on ModelResult.
             for (const [name, mr] of gmc3d.models) {
                 if (!mr.active) continue;
-                modelCoordinates.set(name, mr.nodeResult);
+                modelCoordinates.set(name, viewerCoords(mr.nodeResult));
                 if (mr.subModels?.length) modelSubModels.set(name, mr.subModels);
                 const nr2d = gmc2d.models.get(name)?.nodeResult;
                 if (nr2d) {
-                    modelCoordinates2D.set(name, nr2d);
+                    modelCoordinates2D.set(name, viewerCoords(nr2d));
                 }
             }
 
@@ -3600,10 +3612,12 @@ async function processQueue() {
                     `No foreground actions ${targetFrameRTC - Date.now()} ${foregroundPlayerRunState.currentTime - Date.now()}`,
                 );
                 multiSync.onIdle();
-                presentIdleBlack(pipeline, targetFrameRTC);
-                targetFrameRTC += pipeline.idleIntervalMs(playbackParams.idleSleepInterval);
+                const idleMs = idleFrameMs(pipeline);
+                presentIdleBlack(pipeline, targetFrameRTC, idleMs);
+                targetFrameRTC += idleMs;
 
-                await sleepUntil(targetFrameRTC - 50);
+                // One interval ahead, as a sequence is composed: further and a fast rate's frames pile up unsent.
+                await sleepUntil(targetFrameRTC - Math.min(50, idleMs));
                 continue;
             }
             const foregroundAction = upcomingForeground.curPLActions?.actions[0];
@@ -3611,9 +3625,11 @@ async function processQueue() {
             if (isPaused || !foregroundAction?.seqId) {
                 emitFrameDebug(isPaused ? `Paused - sending black` : `No foreground action seq`);
                 multiSync.onIdle();
-                presentIdleBlack(pipeline, targetFrameRTC);
-                targetFrameRTC += pipeline.idleIntervalMs(playbackParams.idleSleepInterval);
-                await sleepUntil(targetFrameRTC - 50);
+                const idleMs = idleFrameMs(pipeline);
+                presentIdleBlack(pipeline, targetFrameRTC, idleMs);
+                targetFrameRTC += idleMs;
+                // One interval ahead, as a sequence is composed: further and a fast rate's frames pile up unsent.
+                await sleepUntil(targetFrameRTC - Math.min(50, idleMs));
                 continue;
             }
 
@@ -3680,7 +3696,7 @@ async function processQueue() {
                 const padSync = syncFrameInfo(fsf, curForegroundSeq, frameTimeOffset, header.ref.header);
                 if (bframeRef?.frame) {
                     targetFrameRTC += await presentFrame(pipeline, {
-                        fg: bframeRef,
+                        bg: bframeRef,
                         targetRTC: targetFrameRTC,
                         frameNumber: bframeNum,
                         frameInterval,
@@ -3909,12 +3925,26 @@ function overlayCommand(cmd: OverlayCommand): OverlayResult {
     return { ok: false, error: 'unknown op' };
 }
 
+/**
+ * How long until the next frame with no sequence playing: slow for plain
+ * black, the default frame rate setting while a test pattern or an overlay runs.
+ */
+function idleFrameMs(pipeline: PixelPipeline): number {
+    const fps = Number(latestSettings?.defaultFps);
+    const activeMs = 1000 / (Number.isFinite(fps) ? Math.min(60, Math.max(5, fps)) : 40);
+    return pipeline.idleIntervalMs(playbackParams.idleSleepInterval, activeMs);
+}
+
 /** An idle black frame: previews see it, and the output worker sends it only when idle black is enabled. */
-function presentIdleBlack(pipeline: PixelPipeline, targetRTC: number) {
+function presentIdleBlack(
+    pipeline: PixelPipeline,
+    targetRTC: number,
+    frameIntervalMs = playbackParams.idleSleepInterval,
+) {
     // Overlays and test patterns still light the display while idle, so the show brightness and tint apply.
     pipeline.compose({
         timeMs: targetRTC,
-        frameIntervalMs: playbackParams.idleSleepInterval,
+        frameIntervalMs,
         frameNumber: -1,
         idle: true,
         brightness: brightnessNow / 100,

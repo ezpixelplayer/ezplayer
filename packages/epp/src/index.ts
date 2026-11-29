@@ -175,6 +175,7 @@ export { sharedInputMapProgram } from './pipeline/InputMap';
 export type { SparseRangeSpec } from './pipeline/InputMap';
 export {
     layoutSpecsFromXlights,
+    dimmingCurveOf,
     descriptorFromSpecs,
 } from './pipeline/xlAdapter';
 export { FRAME_FLAG_IDLE, FRAME_FLAG_BLACK } from './pipeline/FramePool';
