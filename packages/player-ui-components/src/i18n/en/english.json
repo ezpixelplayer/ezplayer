@@ -120,7 +120,7 @@
         "required": "Required",
         "showNameError": "Must be between 3 and 50 characters",
         "fmFrequencyError": "Invalid number. It should have a decimal exactly after 2 or 3 digits.",
-        "rotateLayoutError": "Must be a number between -90 and 90"
+        "rotateLayoutError": "Must be a number between -180 and 180"
     },
     "common": {
         "submit": "Submit",
