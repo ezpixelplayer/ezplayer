@@ -172,6 +172,11 @@ export interface ModelTweak extends OutputTweak {
     profile?: string;
     /** Present when the model's wiring is overridden here rather than taken from the xLights layout. */
     chunks?: ModelPortChunk[];
+    /**
+     * Drop what the playing (main) sequence has for this model, leaving it to
+     * the background sequence, overlays and tests.
+     */
+    ignoreSequence?: boolean;
 }
 
 /**
@@ -347,6 +352,7 @@ export function normalizeTestTweakDoc(v: unknown): TestTweakDoc {
                 const chunks = raw.chunks.map(normalizeChunk).filter((c): c is ModelPortChunk => !!c);
                 if (chunks.length) m.chunks = chunks.sort((a, b) => a.nodeStart - b.nodeStart);
             }
+            if (raw.ignoreSequence === true) m.ignoreSequence = true;
             if (Object.keys(m).length) doc.models[name] = m;
         }
     }
@@ -470,6 +476,22 @@ export function assignProfile(
         });
     }
     return out;
+}
+
+/** Have the main sequence's effects on a model dropped, or not. */
+export function setIgnoreSequence(doc: TestTweakDoc, model: string, on: boolean): TestTweakDoc {
+    return withModel(doc, model, (t) => {
+        if (on) t.ignoreSequence = true;
+        else delete t.ignoreSequence;
+        return t;
+    });
+}
+
+/** The models whose main sequence effects are dropped. */
+export function ignoredSequenceModels(doc: TestTweakDoc): string[] {
+    return Object.keys(doc.models)
+        .filter((m) => doc.models[m].ignoreSequence)
+        .sort();
 }
 
 /** Set, or with `undefined` clear, one of a model's own settings. */
@@ -903,6 +925,8 @@ export interface TweakModelInfo {
     /** The model's xLights dimming curve: gamma, and brightness in percent. Baked into rendered sequences. */
     xlDimGamma?: number;
     xlDimBrightness?: number;
+    /** xLights has separate red, green and blue curves for the model; the two above are their average. */
+    xlDimPerColor?: boolean;
     /**
      * Color order, brightness (percent) and gamma on the model's xLights controller connection.
      * These are the controller's to apply, on top of what the player sends.

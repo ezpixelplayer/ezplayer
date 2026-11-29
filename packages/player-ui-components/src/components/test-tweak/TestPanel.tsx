@@ -264,7 +264,7 @@ export const TestPanel: React.FC<TestPanelProps> = ({
                 {running ? (
                     <Button
                         variant="contained"
-                        color="warning"
+                        color="error"
                         startIcon={<StopIcon />}
                         onClick={() => void onStop()}
                         sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}

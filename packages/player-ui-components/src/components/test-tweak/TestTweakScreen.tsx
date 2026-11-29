@@ -125,7 +125,7 @@ export const TestTweakScreen: React.FC<TestTweakScreenProps> = ({ title, statusA
                             : `${activeNames.slice(0, 2).join(', ')} and ${activeNames.length - 2} more`
                     }`}
                 >
-                    <IconButton size="small" color="warning" aria-label="Stop the test" onClick={() => void stopTest()}>
+                    <IconButton size="small" color="error" aria-label="Stop the test" onClick={() => void stopTest()}>
                         <StopCircleIcon />
                     </IconButton>
                 </Tooltip>

@@ -464,6 +464,8 @@ export {
     ownTweakKeys,
     profileMembers,
     setModelTweak,
+    setIgnoreSequence,
+    ignoredSequenceModels,
     duplicateOrders,
     effectiveTweak,
     emptyTestTweakDoc,

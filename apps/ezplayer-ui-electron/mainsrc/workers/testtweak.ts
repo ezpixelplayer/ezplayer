@@ -10,6 +10,7 @@ import * as path from 'path';
 import {
     effectiveTweak,
     emptyTestTweakDoc,
+    ignoredSequenceModels,
     isNeutralTweak,
     NEUTRAL_COLOR_TEMP_K,
     normalizeActiveTest,
@@ -261,6 +262,7 @@ export class TestTweakService {
             adjust: adjustFromDoc(this.doc),
             strings: this.plan.strings,
             skipModels: this.plan.overridden,
+            ignoreSequence: ignoredSequenceModels(this.doc),
         });
     }
 
@@ -312,8 +314,12 @@ export class TestTweakService {
                 if (m.controllerProtocol) info.protocol = m.controllerProtocol;
                 const order = stringOrderOf(m);
                 if (order) info.xlStringOrder = order;
-                if (typeof m.gamma === 'number' && m.gamma > 0) info.xlDimGamma = m.gamma;
-                if (typeof m.brightness === 'number') info.xlDimBrightness = Math.round(m.brightness * 1000) / 10;
+                // The pipeline's curve where there is one: it has per-color curves averaged in.
+                const curve = this.pipeline?.dimmingCurve(m.name) ?? m;
+                if (typeof curve.gamma === 'number' && curve.gamma > 0) info.xlDimGamma = curve.gamma;
+                if (typeof curve.brightness === 'number')
+                    info.xlDimBrightness = Math.round(curve.brightness * 1000) / 10;
+                if ('perColor' in curve && curve.perColor) info.xlDimPerColor = true;
                 if (cc?.colorOrder) info.xlColorOrder = cc.colorOrder;
                 if (cc?.brightness !== undefined) info.xlBrightness = cc.brightness;
                 if (cc?.gamma !== undefined) info.xlGamma = cc.gamma;

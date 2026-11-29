@@ -3696,7 +3696,7 @@ async function processQueue() {
                 const padSync = syncFrameInfo(fsf, curForegroundSeq, frameTimeOffset, header.ref.header);
                 if (bframeRef?.frame) {
                     targetFrameRTC += await presentFrame(pipeline, {
-                        fg: bframeRef,
+                        bg: bframeRef,
                         targetRTC: targetFrameRTC,
                         frameNumber: bframeNum,
                         frameInterval,

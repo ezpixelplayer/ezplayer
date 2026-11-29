@@ -70,6 +70,8 @@ export interface LayoutModelSpec {
     /** Baked-in renderer gamma and brightness (1 and 1 for a clean render). */
     gamma?: number;
     brightness?: number;
+    /** The gamma and brightness stand in for separate red, green and blue curves (their average). */
+    curvePerColor?: boolean;
     /** Wire-side preferences, used by the Output Map under player policy. */
     outputGamma?: number;
     outputBrightness?: number;

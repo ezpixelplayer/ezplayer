@@ -8,12 +8,14 @@ import {
     DialogContent,
     DialogTitle,
     Divider,
+    FormControlLabel,
     List,
     ListItemButton,
     ListSubheader,
     Menu,
     MenuItem,
     Stack,
+    Switch,
     TextField,
     Tooltip,
     Typography,
@@ -28,6 +30,7 @@ import {
     modelOutput,
     ownTweakKeys,
     profileMembers,
+    setIgnoreSequence,
     setModelTweak,
     suggestProfile,
     tweakFromOutput,
@@ -397,6 +400,12 @@ export const ModelSettingsDialog: React.FC<{
                                 apply, after what the player sends.
                             </Typography>
                         )}
+                        {model.xlDimPerColor && (
+                            <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12 }}>
+                                xLights has separate red, green and blue curves for this model. The gamma and brightness
+                                here are their average; a sequence still goes out with its exact curves.
+                            </Typography>
+                        )}
                         <Typography variant="body2" sx={{ mt: 0.5 }}>
                             <b>Sent with:</b> {describeOutput(out)}
                         </Typography>
@@ -482,6 +491,21 @@ export const ModelSettingsDialog: React.FC<{
                     )}
                 </Stack>
             </DialogContent>
+            <Box sx={{ px: 3, pb: 1 }}>
+                <FormControlLabel
+                    control={
+                        <Switch
+                            checked={!!own?.ignoreSequence}
+                            onChange={(e) => updateDoc((d) => setIgnoreSequence(d, model.name, e.target.checked))}
+                        />
+                    }
+                    label="Ignore the main sequence"
+                />
+                <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12 }}>
+                    Effects the playing sequence has on this model are dropped, leaving it to the background sequence,
+                    overlays and tests.
+                </Typography>
+            </Box>
             <DialogActions>
                 {onRewire && (
                     <Button onClick={() => onRewire(model)} sx={{ mr: 'auto' }}>
