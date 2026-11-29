@@ -39,6 +39,7 @@ const stats = (over: Partial<PlaybackStatistics> = {}): PlaybackStatistics => ({
     framesSkippedDueToManyOutstandingFramesCumulative: 0,
     cframesSkippedDueToDirectiveCumulative: 0,
     cframesSkippedDueToIncompletePriorCumulative: 0,
+    cpacketsDroppedBySenderCumulative: 0,
     sentAudioChunksCumulative: 0,
     skippedAudioChunksCumulative: 0,
     sequenceDecompress: { fileReadTimeCumulative: 0, decompressTimeCumulative: 0 },
