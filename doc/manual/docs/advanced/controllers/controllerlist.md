@@ -79,6 +79,9 @@ Some controllers cannot keep up with the show's frame rate.  The **Max FPS** col
 ### Send-from address
 EZPlayer can pin a controller to one of the computer's network interfaces (**Force Local IP** on the controller, or **Global Force Local IP** on the Controllers tab).  EZPlayer sends from that address and shows it in the controller's details.  An address that is not assigned to any network interface on this computer is ignored.  **Edit record** can set a different address for this player; it takes effect the next time the show is reloaded with **Reload show and controllers**.
 
+### What the card plays by
+For a HinksPix marked as a **Player**, **Edit record** chooses what the card's schedule is made from: the show's schedule, baked down to a week of windows (the default), or every sequence in the show, all day, every day.  See [Playing by schedule from a card](contentdistribution.md#playing-by-schedule-from-a-card).
+
 ### Port settings
 A model in xLights may leave a port's brightness, gamma, color order and similar settings unset.  Whether EZPlayer manages those is decided by the [Manage port settings](../../settings/player.md#controllers) player setting and, when that is per controller, by xLights' **Full xLights Control** for the controller or by **Edit record**.  When they are managed, **Reconfigure** sets them to the controller's defaults, and every setting is compared with the controller.  Otherwise they are left as they are on the controller, and only the settings the layout sets are compared; a record that leaves the settings to the controller turns the comparison off.  The controller's details say which applies.
 

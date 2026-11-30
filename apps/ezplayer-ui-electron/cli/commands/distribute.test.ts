@@ -19,8 +19,16 @@ describe('distribute arguments', () => {
             sequences: ['a.fseq', 'b.fseq'],
             check: true,
             force: false,
+            scheduleOnly: false,
             json: true,
         });
+    });
+
+    it('takes a schedule-only send, alone or as a check', () => {
+        expect(parseArgs(['Porch', '--schedule-only'])).toMatchObject({ targets: ['Porch'], scheduleOnly: true });
+        expect(parseArgs(['--schedule-only', '--check'])).toMatchObject({ scheduleOnly: true, check: true });
+        expect(parseArgs(['--schedule-only', '--force'])).toHaveProperty('error');
+        expect(parseArgs(['--schedule-only', '--sequence', 'a.fseq'])).toHaveProperty('error');
     });
 
     it('refuses a check that is also forced, and an unknown option', () => {

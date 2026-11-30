@@ -242,6 +242,15 @@ describe('a distribution that cannot start', () => {
         expect(lastReport()?.checkOnly).toBe(true);
     });
 
+    it('says when no card player is there to take a schedule', async () => {
+        setContentSource(() => ({ sequences: [], idle: true }));
+        await expect(
+            dispatchControllerCommand({ cmd: 'distribute', scheduleOnly: true }, 'lan'),
+        ).resolves.toBeUndefined();
+        expect(distributeOps().map((o) => o.status)).toEqual(['done']);
+        expect(lastReport()?.note).toMatch(/No controller in this show is a Player that runs from its own card/);
+    });
+
     it('keeps the last real report when an automatic look finds nothing to do', async () => {
         // An automatic run with nothing to do leaves the last real report alone.
         await expect(distribute()).resolves.toBeUndefined();

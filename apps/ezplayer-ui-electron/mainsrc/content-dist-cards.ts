@@ -21,16 +21,19 @@
 import * as path from 'path';
 import { promises as fsp } from 'fs';
 import { spawn } from 'node:child_process';
-import type { DiscoveredController, KnownController } from '@ezplayer/ezplayer-core';
+import type { CardSchedule, DiscoveredController, KnownController } from '@ezplayer/ezplayer-core';
 import { contentRoleOf } from '@ezplayer/ezplayer-core';
 import type {
     BaseController,
+    ContentBlob,
     ContentMediaSource,
+    ContentResolveOptions,
     ContentSequenceSource,
     ContentTargetAdapter,
     ControllerContentArm,
     ControllerContentProfile,
     ControllerMediaFormat,
+    ControllerStandaloneSchedule,
     HseqLayout,
     HseqSegment,
     HseqSpec,
@@ -102,6 +105,25 @@ export interface CardSetupInput {
     device?: DiscoveredController;
     ranges?: FseqRange[];
     rangeSource?: 'device' | 'xlights' | 'remainder';
+    /** What a box armed as a standalone player is told to play, and when. */
+    schedule?: ControllerStandaloneSchedule;
+}
+
+/** The baked week in the library's terms, for the device's registration. */
+export function toStandaloneSchedule(baked: CardSchedule): ControllerStandaloneSchedule {
+    return {
+        playlists: baked.playlists.map((p) => ({
+            name: p.name,
+            entries: p.items.map((i) => ({
+                sequence: i.sequence,
+                ...(i.gapSeconds !== undefined ? { gapSeconds: i.gapSeconds } : {}),
+            })),
+        })),
+        days: baked.days.map((d) =>
+            d.map((w) => ({ startTime: w.start, endTime: w.end, playlist: w.playlist, loop: w.loop })),
+        ),
+        ...(baked.warnings.length ? { warnings: baked.warnings } : {}),
+    };
 }
 
 export interface CardSetupResult {
@@ -157,6 +179,7 @@ export async function setUpCardTarget(input: CardSetupInput): Promise<CardSetupR
                 // files go; the adapter would be doing it a second time.
                 setMode: false,
                 transport: `${driver.driverName} card`,
+                ...(arm === 'standalone' && input.schedule ? { standaloneSchedule: input.schedule } : {}),
             }),
             ...(input.ranges ? { ranges: input.ranges } : {}),
             ...(input.rangeSource ? { rangeSource: input.rangeSource } : {}),
@@ -232,6 +255,8 @@ function perTargetName(targetId: string, name: string): string {
 }
 
 const stemOf = (name: string): string => path.basename(name, path.extname(name));
+
+const EMPTY_BLOB: ContentBlob = { size: 0, read: async () => new Uint8Array(0) };
 
 /**
  * The sequence as one card controller needs it.
@@ -441,6 +466,7 @@ export async function resolveCardMedia(
     sequence: ContentSequenceSource,
     source: ContentMediaSource | undefined,
     ctx: CardEncodeContext,
+    opts?: ContentResolveOptions,
 ): Promise<ContentMediaSource | undefined | null> {
     const media = setup.profile.media;
     if (!media?.formats.length) return null;
@@ -448,6 +474,16 @@ export async function resolveCardMedia(
 
     const want = media.formats[0];
     const have = path.extname(source.name).replace('.', '').toLowerCase();
+    if (opts?.namesOnly) {
+        // The name alone, without the conversion behind it.
+        const name =
+            want === 'au'
+                ? hinksFileName(stemOf(sequence.name), '.au')
+                : want === 'wav'
+                  ? `${stemOf(source.name) || stemOf(sequence.name)}.wav`
+                  : source.name;
+        return { name, size: 0, blob: EMPTY_BLOB };
+    }
     if (want === 'au') return buildHinksAu(setup, sequence, source, ctx);
     if (want === 'wav') return buildWav(setup, sequence, source, ctx);
     // A family that takes the show's own file as it is (FPP's own path does not

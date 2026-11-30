@@ -34,11 +34,13 @@ import { contentRoleOf, findMatchingScheduleEntry, isPlayerOnlyRecord } from '@e
 import type {
     ContentMediaSource,
     ContentPlan,
+    ContentResolveOptions,
     ContentSequenceSource,
     ContentSyncReport,
     ContentSyncSnapshot,
     ContentSyncTargetReport,
     ContentSyncTargetSpec,
+    ControllerStandaloneSchedule,
     FseqIdentity,
 } from '@ezplayer/epp-controllers';
 import {
@@ -290,6 +292,8 @@ export async function cardSetupsFor(
     hosts: ContentHost[],
     known: KnownController[],
     slicing?: Map<string, ContentSlicing>,
+    /** Per host, what a standalone player is told to play; see {@link bakeCardSchedule}. */
+    schedules?: Map<string, ControllerStandaloneSchedule>,
 ): Promise<Map<string, CardSetupResult>> {
     const out = new Map<string, CardSetupResult>();
     for (const host of hosts) {
@@ -303,6 +307,7 @@ export async function cardSetupsFor(
               ? host.record.proxy
               : undefined;
         const cut = slicing?.get(host.id);
+        const schedule = schedules?.get(host.id);
         out.set(
             host.id,
             await setUpCardTarget({
@@ -313,6 +318,7 @@ export async function cardSetupsFor(
                 ...(host.record ? { record: host.record } : {}),
                 ...(host.device ? { device: host.device } : {}),
                 ...(cut ? { ranges: cut.ranges, rangeSource: cut.source } : {}),
+                ...(schedule ? { schedule } : {}),
             }),
         );
     }
@@ -804,14 +810,14 @@ export async function buildContentPlan(
         ...(playlistName ? { playlistName } : {}),
         // A matrix player wants its own cut of the media; xLights names those
         // `Song-<host>.<ext>` beside the original, so look there first.
-        async resolveMedia(sequence, target) {
+        async resolveMedia(sequence, target, resolve?: ContentResolveOptions) {
             // A card controller's audio is its own question: a Genius has none
             // at all, and a HinksPix plays a format built here.
             const card = opts.cards?.get(target.id)?.setup;
             if (card) {
                 const workspace = opts.workspace;
                 if (!workspace) return null;
-                return resolveCardMedia(card, sequence, sequence.media, cardContext(workspace.dir));
+                return resolveCardMedia(card, sequence, sequence.media, cardContext(workspace.dir), resolve);
             }
             if (!sequence.media) return undefined;
             const dir = mediaDirs.get(sequence.name);
@@ -894,7 +900,13 @@ export function contentHostNames(hosts: ContentHost[]): ContentHostNames {
 
 export function toContentDistRun(
     snapshot: ContentSyncSnapshot,
-    meta: { opId: string; checkOnly: boolean; trigger: ContentDistTrigger; names?: ContentHostNames },
+    meta: {
+        opId: string;
+        checkOnly: boolean;
+        scheduleOnly?: boolean;
+        trigger: ContentDistTrigger;
+        names?: ContentHostNames;
+    },
 ): ContentDistRun {
     const targets: ContentDistTargetProgress[] = snapshot.targets.map((t) => ({
         id: t.id,
@@ -914,6 +926,7 @@ export function toContentDistRun(
         opId: meta.opId,
         startedAt: iso(snapshot.startedAtMs),
         checkOnly: meta.checkOnly,
+        ...(meta.scheduleOnly ? { scheduleOnly: true } : {}),
         trigger: meta.trigger,
         fraction: snapshot.fraction,
         bytesSent: targets.reduce((n, t) => n + t.bytesSent, 0),
@@ -931,6 +944,7 @@ function toItem(item: ContentSyncTargetReport['items'][number]): ContentDistItem
         bytes: item.bytes,
         ms: item.ms,
         ...(item.method ? { method: item.method as ContentUploadMethod } : {}),
+        ...(item.warnings?.length ? { warnings: item.warnings } : {}),
     };
 }
 
@@ -954,12 +968,13 @@ function toTargetReport(t: ContentSyncTargetReport, names?: ContentHostNames): C
 
 export function toContentDistReport(
     report: ContentSyncReport,
-    meta: { checkOnly: boolean; trigger: ContentDistTrigger; names?: ContentHostNames },
+    meta: { checkOnly: boolean; scheduleOnly?: boolean; trigger: ContentDistTrigger; names?: ContentHostNames },
 ): ContentDistReport {
     return {
         startedAt: iso(report.startedAtMs),
         finishedAt: iso(report.finishedAtMs),
         checkOnly: meta.checkOnly,
+        ...(meta.scheduleOnly ? { scheduleOnly: true } : {}),
         cancelled: report.cancelled,
         trigger: meta.trigger,
         targets: report.targets.map((t) => toTargetReport(t, meta.names)),

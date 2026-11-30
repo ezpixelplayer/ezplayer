@@ -204,6 +204,8 @@ setControllerDataHold(holdControllerData);
 // whether a show is playing; this module owns all three.
 setContentSource(() => ({
     sequences: curSequences,
+    playlists: curPlaylists,
+    schedule: curSchedule,
     settings: getSettingsCache() ?? undefined,
     showFolder: getCurrentShowFolder() ?? undefined,
     // Only an explicit Stopped counts as idle, as for automatic reads.

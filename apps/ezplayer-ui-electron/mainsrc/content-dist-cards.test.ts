@@ -20,6 +20,7 @@ import { resolveFfmpegBinary } from './data/derived-audio.js';
 import { FSEQReaderSync, FseqV2Writer } from '@ezplayer/epp';
 import {
     armForRecord,
+    toStandaloneSchedule,
     contentFamilyOf,
     hseqLayoutFor,
     resolveCardMedia,
@@ -162,6 +163,25 @@ describe('which family a device belongs to', () => {
         // Active: the show sends it pixels live and it needs no files.
         expect(armForRecord(rec({ role: 'enabled' }))).toBe('none');
         expect(armForRecord(undefined)).toBe('none');
+    });
+});
+
+describe('the baked week as the device takes it', () => {
+    it('carries playlists, windows and warnings across, gaps only where set', () => {
+        expect(
+            toStandaloneSchedule({
+                mode: 'show',
+                playlists: [{ name: 'Main', items: [{ sequence: 'A.fseq' }, { sequence: 'B.fseq', gapSeconds: 5 }] }],
+                days: [[], [{ start: '17:30', end: '22:00', playlist: 'Main', loop: true }], [], [], [], [], []],
+                from: 0,
+                to: 0,
+                warnings: ['something the card cannot do'],
+            }),
+        ).toEqual({
+            playlists: [{ name: 'Main', entries: [{ sequence: 'A.fseq' }, { sequence: 'B.fseq', gapSeconds: 5 }] }],
+            days: [[], [{ startTime: '17:30', endTime: '22:00', playlist: 'Main', loop: true }], [], [], [], [], []],
+            warnings: ['something the card cannot do'],
+        });
     });
 });
 
@@ -484,6 +504,18 @@ describe('the audio each family takes', () => {
         expect(built!.size).toBeLessThan(44100 * 4 * 0.3);
         // And nothing is left behind in the workspace.
         expect((await fsp.readdir(dir)).filter((f) => f.endsWith('.in.mp3'))).toEqual([]);
+    });
+
+    it('gives only the AU name when a register-only run asks, converting nothing', async () => {
+        const file = await showFseq('H.fseq', 64);
+        const seq = await sequenceSource(file, 'Song.fseq');
+        const wav = await wavFile();
+        const media = { name: 'Song.wav', size: wav.size, blob: blobFromFile(wav.file, wav.size) };
+        const named = await resolveCardMedia(setup({ profile: HINKS }), seq, media, ctxFor(file, name), {
+            namesOnly: true,
+        });
+        expect(named).toMatchObject({ name: 'Song.au', size: 0 });
+        expect((await fsp.readdir(dir)).filter((f) => f.endsWith('.au'))).toEqual([]);
     });
 
     it('builds the AU a HinksPix plays, at 44.1 kHz stereo', async () => {

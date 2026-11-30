@@ -59,6 +59,7 @@ import PowerSettingsNewIcon from '@mui/icons-material/PowerSettingsNew';
 import AddIcon from '@mui/icons-material/Add';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
+import EventNoteIcon from '@mui/icons-material/EventNote';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import { PageHeader } from '@ezplayer/shared-ui-components';
 import { Box } from '../box/Box';
@@ -94,6 +95,7 @@ import {
 import { ContentDistributionDialog } from '../content-dist/ContentDistributionDialog';
 import { contentStatusLines, contentTargets } from '../content-dist/contentDistHelpers';
 import type {
+    CardScheduleMode,
     ControllerCommand,
     ControllerDetailNode,
     ControllerDeviceAction,
@@ -813,6 +815,8 @@ const GridRow: React.FC<{
     hostAddresses: string[];
     onStatus: (id: string, address?: string) => void;
     onDistribute: (id: string, checkOnly: boolean) => void;
+    /** Write what a card player plays and when, for the files already on it. */
+    onSendSchedule: (id: string) => void;
     onAction: (id: string, action: ControllerDeviceAction) => void;
     onUpload: (id: string) => void;
     /** Write the show player's own send list (which controller gets which channels). */
@@ -831,6 +835,7 @@ const GridRow: React.FC<{
     hostAddresses,
     onStatus,
     onDistribute,
+    onSendSchedule,
     onAction,
     onUpload,
     onUploadOutputs,
@@ -973,6 +978,18 @@ const GridRow: React.FC<{
             disabled: busy,
             title: 'Read this device’s own file list and report what a send would transfer',
         });
+        // A HinksPix playing the show from its card is told what to play by
+        // the week; this rewrites that without moving any files.
+        if (isCardPlayer(row) && contentRoleOf(row) === 'player') {
+            actions.push({
+                key: 'schedule',
+                label: 'Send schedule',
+                icon: <EventNoteIcon fontSize="small" />,
+                onClick: () => onSendSchedule(d.id),
+                disabled: busy,
+                title: 'Write the playlists and weekly schedule this card plays from, for the files already on it',
+            });
+        }
     }
     if (url)
         actions.push({
@@ -1721,6 +1738,11 @@ const DIALOG_TITLE: Record<DialogMode, string> = {
     new: 'New controller record',
 };
 
+/** A controller that plays the show from its own SD card, which we schedule. */
+function isCardPlayer(row: ControllerGridRow): boolean {
+    return row.device?.driverType === 'HinksPix' || (row.vendor ?? '').toLowerCase().includes('hinks');
+}
+
 /** Create/edit/promote dialog. The name is the record key, so it's read-only
  *  when editing an existing record. */
 const RecordDialog: React.FC<{
@@ -1749,6 +1771,10 @@ const RecordDialog: React.FC<{
     managePortSettings?: PortSettingsManagement;
     /** This computer's addresses, offered as choices. */
     hostAddresses?: string[];
+    /** Offer the card schedule choice: the controller plays the show from its own card. */
+    cardPlayer?: boolean;
+    /** The record's choice of what that card plays by, if any. */
+    initialCardSchedule?: CardScheduleMode;
     onClose: () => void;
     onSubmit: (name: string, patch: EzpControllerRecordPatch) => void;
 }> = ({
@@ -1768,6 +1794,8 @@ const RecordDialog: React.FC<{
     xlightsFullControl,
     managePortSettings,
     hostAddresses,
+    cardPlayer,
+    initialCardSchedule,
     onClose,
     onSubmit,
 }) => {
@@ -1784,6 +1812,8 @@ const RecordDialog: React.FC<{
     const [sendFrom, setSendFrom] = useState(initialForceLocalIP ?? '');
     // '' leaves the choice to the layout.
     const [portSettings, setPortSettings] = useState<PortSettingsOwner | ''>(initialPortSettings ?? '');
+    // '' is the show's schedule, which is also what an unset record gets.
+    const [cardSchedule, setCardSchedule] = useState<CardScheduleMode | ''>(initialCardSchedule ?? '');
     const nameLocked = mode === 'edit';
     const fpsNum = fps.trim() === '' ? undefined : Number(fps);
     const fpsValid = fpsNum === undefined || (Number.isFinite(fpsNum) && fpsNum > 0 && fpsNum <= 1000);
@@ -1799,6 +1829,7 @@ const RecordDialog: React.FC<{
         patch.fpsOverride = fpsNum ?? 0;
         patch.forceLocalIP = sendFrom.trim();
         patch.portSettings = portSettings;
+        if (cardPlayer) patch.cardSchedule = cardSchedule;
         patch.active = role === '' ? undefined : role;
         patch.presumeUp = presumeUp;
         onSubmit(name.trim(), patch);
@@ -1839,6 +1870,22 @@ const RecordDialog: React.FC<{
                         <option value="player">Player — plays the whole show itself</option>
                         <option value="remote">Remote — plays its own channels, follows sync</option>
                     </TextField>
+                    {cardPlayer && (
+                        <TextField
+                            select
+                            label="What the card plays by"
+                            value={cardSchedule}
+                            onChange={(e) => setCardSchedule(e.target.value as CardScheduleMode | '')}
+                            fullWidth
+                            size="small"
+                            SelectProps={{ native: true }}
+                            InputLabelProps={{ shrink: true }}
+                            helperText="For a Player that runs from its own SD card. Written by Distribute content and by Send schedule."
+                        >
+                            <option value="">The show’s schedule, as a week of windows on the card</option>
+                            <option value="always">Every sequence in the show, all day, every day</option>
+                        </TextField>
+                    )}
                     <FormControlLabel
                         control={<Checkbox checked={presumeUp} onChange={(e) => setPresumeUp(e.target.checked)} />}
                         label="Presume up"
@@ -1999,6 +2046,8 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
         xlightsForceLocalIP?: string;
         portSettings?: PortSettingsOwner;
         xlightsFullControl?: boolean;
+        cardPlayer?: boolean;
+        cardSchedule?: CardScheduleMode;
     } | null>(null);
 
     const policyFor = (cidr: string) => (networkPolicies ?? []).find((p) => p.cidr === cidr);
@@ -2129,13 +2178,14 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
     const loadDetail = (id: string, address?: string) =>
         dispatch(issueControllerCommand({ cmd: 'status', id, address, depth: 'full' }));
     /** Send (or price) this show's content, to one device or to all of them. */
-    const distribute = (ids: string[] | undefined, checkOnly: boolean) => {
+    const distribute = (ids: string[] | undefined, checkOnly: boolean, scheduleOnly = false) => {
         askedFrom.current = contentDist?.lastReport?.finishedAt ?? '';
         return dispatch(
             issueControllerCommand({
                 cmd: 'distribute',
                 ...(ids?.length ? { ids } : {}),
                 ...(checkOnly ? { checkOnly: true } : {}),
+                ...(scheduleOnly ? { scheduleOnly: true } : {}),
             }),
         );
     };
@@ -2303,6 +2353,8 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
             xlightsForceLocalIP: row.forceLocalIP,
             portSettings: row.portSettingsOverride,
             xlightsFullControl: row.fullxLightsControl,
+            cardPlayer: isCardPlayer(row),
+            cardSchedule: row.cardSchedule,
         });
     const openPromote = (row: ControllerGridRow) =>
         setDialog({ mode: 'promote', name: row.device?.hostname ?? '', address: row.device?.ip ?? '' });
@@ -2552,6 +2604,7 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
                                             hostAddresses={hostAddresses}
                                             onStatus={loadDetail}
                                             onDistribute={(id, checkOnly) => distribute([id], checkOnly)}
+                                            onSendSchedule={(id) => distribute([id], false, true)}
                                             onAction={runDeviceAction}
                                             onUpload={upload}
                                             onUploadOutputs={uploadOutputs}
@@ -2729,6 +2782,8 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
                     xlightsFullControl={dialog.xlightsFullControl}
                     managePortSettings={managePortSettings}
                     hostAddresses={hostAddresses}
+                    cardPlayer={dialog.cardPlayer}
+                    initialCardSchedule={dialog.cardSchedule}
                     onClose={() => setDialog(null)}
                     onSubmit={submitDialog}
                 />

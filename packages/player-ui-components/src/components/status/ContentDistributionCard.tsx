@@ -134,7 +134,8 @@ export function ContentDistributionCard() {
 
                 {report && !run ? (
                     <Typography variant="body2" color="text.secondary">
-                        Last {report.checkOnly ? 'checked' : 'sent'} {new Date(report.finishedAt).toLocaleString()}
+                        Last {report.scheduleOnly ? 'schedule sent' : report.checkOnly ? 'checked' : 'sent'}{' '}
+                        {new Date(report.finishedAt).toLocaleString()}
                         {report.totals.bytes > 0 && ` · ${formatBytes(report.totals.bytes)}`}
                     </Typography>
                 ) : null}

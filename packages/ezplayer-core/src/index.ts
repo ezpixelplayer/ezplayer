@@ -147,6 +147,7 @@ export type {
     PortSettingsManagement,
     PortSettingsOwner,
     PortSettingsCheck,
+    CardScheduleMode,
     ControllerHealth,
     ControllerSerialPortIntent,
     ControllerSerialModelIntent,
@@ -260,6 +261,15 @@ export { CLOUD_API_ENDPOINTS } from './constants/CloudApiEndpoints';
 export { mergePlaylists, mergeSchedule, mergeSequences } from './util/Mergers';
 
 export { isSequencePlayable } from './util/seqFilter';
+
+export { bakeCardSchedule } from './util/cardSchedule';
+export type {
+    CardSchedule,
+    CardScheduleInput,
+    CardScheduleItem,
+    CardSchedulePlaylist,
+    CardScheduleWindow,
+} from './util/cardSchedule';
 
 export { activeRequestFor, isPlaybackActive } from './util/playerStatus';
 
