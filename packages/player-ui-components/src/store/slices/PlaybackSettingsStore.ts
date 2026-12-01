@@ -4,6 +4,7 @@ import type {
     PortSettingsManagement,
     ViewerControlBackend,
     ViewerControlScheduleList,
+    RepeatMatch,
 } from '@ezplayer/ezplayer-core';
 import { controllerRefreshSettingsFor } from '@ezplayer/ezplayer-core';
 import { createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
@@ -206,6 +207,9 @@ const playbackSettingsSlice = createSlice({
         },
         setMinSongsBetweenRepeats(state, action: PayloadAction<number>) {
             state.settings.viewerControl.minSongsBetweenRepeats = action.payload;
+        },
+        setRepeatMatch(state, action: PayloadAction<RepeatMatch>) {
+            state.settings.viewerControl.repeatMatch = action.payload;
         },
         /** Turning it on with no Remote Falcon schedule yet starts from a copy of the main one. */
         setSeparateRemoteFalconSchedule(state, action: PayloadAction<boolean>) {
@@ -412,6 +416,7 @@ export const {
     setViewerControlType,
     setRemoteFalconToken,
     setMinSongsBetweenRepeats,
+    setRepeatMatch,
     setSeparateRemoteFalconSchedule,
     addViewerControlScheduleEntry,
     removeViewerControlScheduleEntry,

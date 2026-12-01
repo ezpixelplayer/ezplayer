@@ -12,9 +12,8 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import type { PlaylistRecord, SequenceRecord } from '@ezplayer/ezplayer-core';
 import { isSequencePlayable } from '@ezplayer/ezplayer-core';
 import { PageHeader, ToastMsgs } from '@ezplayer/shared-ui-components';
+import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import SearchIcon from '@mui/icons-material/Search';
-import ShuffleIcon from '@mui/icons-material/Shuffle';
-import SortByAlphaIcon from '@mui/icons-material/SortByAlpha';
 import {
     Autocomplete,
     Button,
@@ -25,6 +24,7 @@ import {
     DialogContent,
     DialogContentText,
     DialogTitle,
+    Divider,
     Grid,
     InputAdornment,
     Menu,
@@ -40,6 +40,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { Routes as ROUTES, useRouteBase } from '../..';
 import { addTag, AppDispatch, postPlaylistData, RootState } from '../../';
+import { dedupePlaylistSongs } from '../../util/playlistSongs';
 import { SortableItem } from './SortableItem';
 
 interface PlaylistSongInstance extends SequenceRecord {
@@ -261,6 +262,7 @@ interface PlaylistContainerProps {
     setSortOrder: (order: 'asc' | 'desc' | null) => void;
     setSortType: (type: 'title' | 'artist') => void;
     onShuffle: () => void;
+    onDedupe: () => void;
 }
 
 const PlaylistContainer = ({
@@ -271,27 +273,34 @@ const PlaylistContainer = ({
     setSortOrder,
     setSortType,
     onShuffle,
+    onDedupe,
 }: PlaylistContainerProps) => {
     const { setNodeRef: setPlaylistRef } = useDroppable({
         id: 'playlist',
     });
 
-    const [sortMenuAnchorEl, setSortMenuAnchorEl] = useState<null | HTMLElement>(null);
-    const isSortMenuOpen = Boolean(sortMenuAnchorEl);
+    // One menu for everything that rearranges the list.
+    const [actionsAnchorEl, setActionsAnchorEl] = useState<null | HTMLElement>(null);
+    const isActionsOpen = Boolean(actionsAnchorEl);
 
-    const handleSortMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
-        setSortMenuAnchorEl(event.currentTarget);
+    const handleActionsOpen = (event: React.MouseEvent<HTMLElement>) => {
+        setActionsAnchorEl(event.currentTarget);
     };
 
-    const handleSortMenuClose = () => {
-        setSortMenuAnchorEl(null);
+    const handleActionsClose = () => {
+        setActionsAnchorEl(null);
     };
 
     const handleSortMenuSelect = (type: 'title' | 'artist', order: 'asc' | 'desc') => {
         setSortType(type);
         setSortOrder(order);
         onSort(type, order);
-        handleSortMenuClose();
+        handleActionsClose();
+    };
+
+    const handleAction = (action: () => void) => {
+        action();
+        handleActionsClose();
     };
 
     const songCount = useMemo(() => playlistSongs.length, [playlistSongs]);
@@ -325,15 +334,15 @@ const PlaylistContainer = ({
                 <Grid container spacing={1}>
                     <Grid item xs={12} md={3}>
                         <Button
-                            startIcon={<SortByAlphaIcon />}
-                            onClick={handleSortMenuOpen}
+                            endIcon={<ArrowDropDownIcon />}
+                            onClick={handleActionsOpen}
                             variant="outlined"
                             size="small"
                             fullWidth
                         >
-                            Apply Sort
+                            Actions
                         </Button>
-                        <Menu anchorEl={sortMenuAnchorEl} open={isSortMenuOpen} onClose={handleSortMenuClose}>
+                        <Menu anchorEl={actionsAnchorEl} open={isActionsOpen} onClose={handleActionsClose}>
                             <MenuItem onClick={() => handleSortMenuSelect('title', 'asc')}>
                                 Sort by Title (A-Z)
                             </MenuItem>
@@ -346,20 +355,12 @@ const PlaylistContainer = ({
                             <MenuItem onClick={() => handleSortMenuSelect('artist', 'desc')}>
                                 Sort by Artist (Z-A)
                             </MenuItem>
+                            <Divider />
+                            <MenuItem onClick={() => handleAction(onShuffle)}>Shuffle</MenuItem>
+                            <MenuItem onClick={() => handleAction(onDedupe)}>Remove duplicates</MenuItem>
                         </Menu>
                     </Grid>
-                    <Grid item xs={12} md={3}>
-                        <Button
-                            startIcon={<ShuffleIcon />}
-                            onClick={onShuffle}
-                            variant="outlined"
-                            size="small"
-                            fullWidth
-                        >
-                            Shuffle
-                        </Button>
-                    </Grid>
-                    <Grid item xs={12} md={6}>
+                    <Grid item xs={12} md={9}>
                         <Box
                             sx={{
                                 display: 'flex',
@@ -659,6 +660,15 @@ export function CreateEditPlaylist({ title: _title, statusArea }: EditPlayListPr
         });
         setSortOrder(null); // Reset sort order when shuffling
         setSortType('title');
+    };
+
+    const handleDedupe = () => {
+        const { songs, removed } = dedupePlaylistSongs(playlistSongs);
+        if (removed > 0) setPlaylistSongs(songs);
+        ToastMsgs.showSuccessMessage(
+            removed > 0 ? `Removed ${removed} duplicate${removed > 1 ? 's' : ''}` : 'No duplicates to remove',
+            { theme: 'colored', position: 'bottom-right', autoClose: 2000 },
+        );
     };
 
     const handleAddSong = (id: string): void => {
@@ -1145,6 +1155,7 @@ export function CreateEditPlaylist({ title: _title, statusArea }: EditPlayListPr
                                         setSortOrder={setSortOrder}
                                         setSortType={setSortType}
                                         onShuffle={handleShuffle}
+                                        onDedupe={handleDedupe}
                                     />
                                 </Box>
                             </Card>

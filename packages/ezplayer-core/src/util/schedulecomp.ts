@@ -9,6 +9,7 @@ import type {
     ScheduleEndPolicy,
     SequenceRecord,
 } from '../types/DataTypes';
+import { DEFAULT_REPEAT_MATCH, repeatKeyFor, type RepeatMatch } from './repeatMatch';
 import { isSequencePlayable } from './seqFilter';
 
 // Module goals:
@@ -584,24 +585,33 @@ export class RepeatGuard {
     static readonly HISTORY_CAP = 100;
     /** Other songs that must start before a repeat; 0 = off. */
     spacing = 0;
+    /** The song a sequence counts as (see `RepeatMatch`); the id itself until the run state sets it. */
+    keyOf: (seqId: string) => string = (seqId) => seqId;
     /** Most recent first. `scheduled`: started by a scheduled item rather than a request. */
-    recent: { seqId: string; scheduled: boolean }[] = [];
+    recent: { seqId: string; key: string; scheduled: boolean }[] = [];
 
     clone(): RepeatGuard {
         const g = new RepeatGuard();
         g.spacing = this.spacing;
+        g.keyOf = this.keyOf;
         g.recent = [...this.recent];
         return g;
     }
 
     noteStart(seqId: string, scheduled: boolean) {
-        this.recent.unshift({ seqId, scheduled });
+        this.recent.unshift({ seqId, key: this.keyOf(seqId), scheduled });
         if (this.recent.length > RepeatGuard.HISTORY_CAP) this.recent.length = RepeatGuard.HISTORY_CAP;
     }
 
-    /** How many other songs have started since `seqId` last did; undefined if not in the history. */
+    /** Whether the two sequences count as the same song. */
+    sameSong(a: string, b: string): boolean {
+        return a === b || this.keyOf(a) === this.keyOf(b);
+    }
+
+    /** How many other songs have started since one that counts as `seqId` last did; undefined if none has. */
     songsSince(seqId: string): number | undefined {
-        const i = this.recent.findIndex((r) => r.seqId === seqId);
+        const key = this.keyOf(seqId);
+        const i = this.recent.findIndex((r) => r.key === key);
         return i < 0 ? undefined : i;
     }
 
@@ -746,7 +756,7 @@ class PlaybackStateEntry {
         const g = this.repeatGuard;
         if (!g || g.spacing <= 0 || c.item.itemType !== 'Scheduled' || this.suspendTime !== undefined) return false;
         const id = this.seqIdAt(c);
-        return !!id && g.playlistShouldSkip(id, c.item.distinctMainCount());
+        return !!id && g.playlistShouldSkip(id, c.item.distinctMainCount(g.keyOf));
     }
 
     nextItem(depth: number, c: PlaybackCursor, ctime: number, loop: boolean, log?: PlaybackLogDetail[]) {
@@ -1229,9 +1239,9 @@ class PlaybackItem implements SchedulerHeapItem {
     mainSectionDurs: number[] = [];
     mainSectionLoop: boolean = false;
 
-    /** Distinct songs in the main section. */
-    distinctMainCount(): number {
-        return new Set(this.mainSection.map((s) => s.id)).size;
+    /** Distinct songs in the main section, as the repeat guard counts them. */
+    distinctMainCount(keyOf: (seqId: string) => string = (id) => id): number {
+        return new Set(this.mainSection.map((s) => keyOf(s.id))).size;
     }
 }
 
@@ -1386,6 +1396,8 @@ export class PlayerRunState {
 
     /** Recent starts; carry it over when replacing the run state. */
     repeatGuard: RepeatGuard = new RepeatGuard();
+    /** What counts as the same song for the repeat guard. */
+    repeatMatch: RepeatMatch = DEFAULT_REPEAT_MATCH;
 
     constructor(currentTime: number) {
         this.currentTime = currentTime;
@@ -1453,6 +1465,7 @@ export class PlayerRunState {
             return { ...s };
         });
         this.sequencesById = seqsToMap(this.sequences, errs);
+        this.repeatGuard.keyOf = (seqId) => repeatKeyFor(this.sequencesById.get(seqId), this.repeatMatch) ?? seqId;
         this.playlists = playlists
             .filter((p) => p.deleted !== true)
             .map((p) => {

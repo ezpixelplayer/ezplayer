@@ -5,7 +5,7 @@ import { Box } from '../box/Box';
 
 import { ToastMsgs } from '@ezplayer/shared-ui-components';
 
-import { AppDispatch, postPlaylistData, postSequenceData, RootState } from '../..';
+import { AppDispatch, postSequenceData, RootState } from '../..';
 
 export interface DeleteSongProps {
     title: string;
@@ -18,7 +18,6 @@ export function DeleteSongDialog({ onClose, open, title, songIdToDelete }: Delet
     const dispatch = useDispatch<AppDispatch>();
 
     const sequenceData = useSelector((state: RootState) => state.sequences.sequenceData);
-    const playlists = useSelector((state: RootState) => state.playlists);
 
     // Handle confirmed deletion
     const handleConfirmDelete = async () => {
@@ -27,54 +26,8 @@ export function DeleteSongDialog({ onClose, open, title, songIdToDelete }: Delet
         if (!song) return;
 
         try {
-            // Tell Redux to do this
+            // The player takes the song out of its playlists and schedules as part of the delete.
             await dispatch(postSequenceData([{ ...song, deleted: true }])).unwrap();
-
-            // Remove the song from any playlists that contain it
-            const allPlaylists = playlists?.playlists || [];
-            const updatedPlaylists = allPlaylists.map((playlist) => {
-                // Check if the playlist contains the deleted song
-                const hasDeletedSong = playlist.items.some((item) => item.id === songIdToDelete);
-
-                if (hasDeletedSong) {
-                    // Create a new playlist without the deleted song
-                    return {
-                        ...playlist,
-                        items: playlist.items.filter((item) => item.id !== songIdToDelete),
-                        updatedAt: Date.now(),
-                    };
-                }
-                return playlist;
-            });
-
-            // If any playlists were modified, save them
-            // TODO CRAZ Does this belong here or in the redux layer?
-            const modifiedPlaylists = updatedPlaylists.filter(
-                (playlist, index) => playlist.items.length !== allPlaylists[index].items.length,
-            );
-
-            if (modifiedPlaylists.length > 0) {
-                dispatch(postPlaylistData(updatedPlaylists))
-                    .unwrap()
-                    .then(() => {
-                        ToastMsgs.showSuccessMessage(
-                            `Song removed from ${modifiedPlaylists.length} playlist${modifiedPlaylists.length > 1 ? 's' : ''}`,
-                            {
-                                theme: 'colored',
-                                position: 'bottom-right',
-                                autoClose: 2000,
-                            },
-                        );
-                    })
-                    .catch((error) => {
-                        console.error('Error updating playlists:', error);
-                        ToastMsgs.showErrorMessage('Failed to update playlists after song deletion', {
-                            theme: 'colored',
-                            position: 'bottom-right',
-                            autoClose: 2000,
-                        });
-                    });
-            }
 
             ToastMsgs.showSuccessMessage('Song deleted successfully', {
                 theme: 'colored',
