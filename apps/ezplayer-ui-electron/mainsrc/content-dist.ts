@@ -52,6 +52,7 @@ import {
     loadBundledCapabilities,
     readFseqIdentityFromFile,
 } from '@ezplayer/epp-controllers';
+import { contentTargetFailed } from '@ezplayer/ezplayer-core';
 import type { FSEQHeader, FseqRange } from '@ezplayer/epp';
 import { FSEQReaderSync, parseChannelRanges, planFseqSlice, sliceFseqFile } from '@ezplayer/epp';
 import { playableAudioPath } from './data/derived-audio.js';
@@ -988,6 +989,26 @@ export function toContentDistReport(
         targets: report.targets.map((t) => toTargetReport(t, meta.names)),
         totals: { ...report.totals },
     };
+}
+
+/**
+ * The devices a run left behind the show, each with its reason, as the one
+ * line the screen shows for a failed run.
+ */
+export function failedDevicesText(report: ContentDistReport): string {
+    const failed = report.targets.filter(contentTargetFailed);
+    const why = (t: ContentDistTargetReport): string => {
+        if (t.note) return t.note;
+        const bad = t.items.filter((i) => i.action === 'failed');
+        if (bad.length === 1) return bad[0].reason || `${bad[0].name} failed`;
+        return `${bad.length} files failed (${bad[0].name}: ${bad[0].reason || 'no reason given'})`;
+    };
+    const named = failed.map((t) => `${t.name ?? t.label}: ${why(t)}`);
+    const shown = named.slice(0, 3);
+    const more = named.length - shown.length;
+    const list = shown.join('; ') + (more > 0 ? `; and ${more} more` : '');
+    if (report.targets.length === 1) return list;
+    return `${failed.length} of ${report.targets.length} devices failed: ${list}`;
 }
 
 /**

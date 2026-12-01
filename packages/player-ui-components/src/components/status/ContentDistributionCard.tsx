@@ -73,7 +73,7 @@ export function ContentDistributionCard() {
     useEffect(() => {
         if (askedFrom.current === null || !report || report.finishedAt === askedFrom.current) return;
         askedFrom.current = null;
-        if (report.note) setDetailsOpen(true);
+        if (report.note || report.targets.some((t) => t.note)) setDetailsOpen(true);
     }, [report]);
 
     // A remote with sync off holds the show and never plays it; this card is

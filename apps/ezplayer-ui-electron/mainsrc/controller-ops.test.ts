@@ -472,6 +472,36 @@ describe('the port-settings choice on a record', () => {
     });
 });
 
+describe('a record read back from its file', () => {
+    it('keeps the port-settings and card choices across a restart', async () => {
+        const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ezp-ops-'));
+        await loadControllerRecords(dir);
+        setKnownControllers([
+            {
+                name: 'K',
+                address: '10.0.0.41',
+                active: true,
+                enableState: 'enabled',
+                vendor: 'HinksPix',
+                source: 'xlights',
+            },
+        ]);
+        await dispatchControllerCommand(
+            {
+                cmd: 'record',
+                name: 'K',
+                patch: { portSettings: 'controller', cardSchedule: 'always', cardFolder: ' D:\\ ' },
+            },
+            'lan',
+        );
+        const saved = { portSettingsOverride: 'controller', cardSchedule: 'always', cardFolder: 'D:\\' };
+        expect(getControllerOpsState().known?.[0]).toMatchObject(saved);
+        // The same folder opened again, as at the next start.
+        await loadControllerRecords(dir);
+        expect(getControllerOpsState().known?.[0]).toMatchObject(saved);
+    });
+});
+
 describe('what a reconfigure does with the settings a model leaves unset', () => {
     const tree: KnownController = {
         name: 'K',

@@ -85,6 +85,7 @@ import {
     contentTargetsForHosts,
     proxyForDevice,
     createSliceWorkspace,
+    failedDevicesText,
     isContentTarget,
     recordFor,
     slicingPlanFor,
@@ -220,6 +221,9 @@ function parseRecord(data: unknown): EzpControllerRecord | null {
     if (typeof o.fpsOverride === 'number') r.fpsOverride = o.fpsOverride;
     if (typeof o.forceLocalIP === 'string' && o.forceLocalIP.trim()) r.forceLocalIP = o.forceLocalIP.trim();
     if (typeof o.notes === 'string') r.notes = o.notes;
+    if (o.portSettings === 'managed' || o.portSettings === 'controller') r.portSettings = o.portSettings;
+    if (o.cardSchedule === 'show' || o.cardSchedule === 'always') r.cardSchedule = o.cardSchedule;
+    if (typeof o.cardFolder === 'string' && o.cardFolder.trim()) r.cardFolder = o.cardFolder.trim();
     return r;
 }
 
@@ -1977,7 +1981,7 @@ async function runDistribute(
         op.finishedAt = nowIso();
         if (report.totals.targetsFailed > 0) {
             op.status = 'error';
-            op.error = `${report.totals.targetsFailed} of ${report.totals.targets} device(s) failed`;
+            op.error = failedDevicesText(cd.lastReport);
         }
     } catch (err) {
         delete contentDistState().run;

@@ -2226,13 +2226,14 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
             }),
         );
     };
-    // Only a run that did nothing opens the dialog by itself; a real run shows
-    // its progress on the card and the rows.
+    // Only a run that did nothing, for the show or for one of its devices,
+    // opens the dialog by itself; a real run shows its progress on the card
+    // and the rows.
     useEffect(() => {
         const report = contentDist?.lastReport;
         if (askedFrom.current === null || !report || report.finishedAt === askedFrom.current) return;
         askedFrom.current = null;
-        if (report.note) setContentDialogOpen(true);
+        if (report.note || report.targets.some((t) => t.note)) setContentDialogOpen(true);
     }, [contentDist?.lastReport]);
 
     const runDeviceAction = (id: string, a: ControllerDeviceAction) => {
