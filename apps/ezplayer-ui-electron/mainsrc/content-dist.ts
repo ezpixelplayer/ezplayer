@@ -34,11 +34,13 @@ import { contentRoleOf, findMatchingScheduleEntry, isPlayerOnlyRecord } from '@e
 import type {
     ContentMediaSource,
     ContentPlan,
+    ContentResolveOptions,
     ContentSequenceSource,
     ContentSyncReport,
     ContentSyncSnapshot,
     ContentSyncTargetReport,
     ContentSyncTargetSpec,
+    ControllerStandaloneSchedule,
     FseqIdentity,
 } from '@ezplayer/epp-controllers';
 import {
@@ -50,6 +52,7 @@ import {
     loadBundledCapabilities,
     readFseqIdentityFromFile,
 } from '@ezplayer/epp-controllers';
+import { contentTargetFailed } from '@ezplayer/ezplayer-core';
 import type { FSEQHeader, FseqRange } from '@ezplayer/epp';
 import { FSEQReaderSync, parseChannelRanges, planFseqSlice, sliceFseqFile } from '@ezplayer/epp';
 import { playableAudioPath } from './data/derived-audio.js';
@@ -290,6 +293,8 @@ export async function cardSetupsFor(
     hosts: ContentHost[],
     known: KnownController[],
     slicing?: Map<string, ContentSlicing>,
+    /** Per host, what a standalone player is told to play; see {@link bakeCardSchedule}. */
+    schedules?: Map<string, ControllerStandaloneSchedule>,
 ): Promise<Map<string, CardSetupResult>> {
     const out = new Map<string, CardSetupResult>();
     for (const host of hosts) {
@@ -303,6 +308,7 @@ export async function cardSetupsFor(
               ? host.record.proxy
               : undefined;
         const cut = slicing?.get(host.id);
+        const schedule = schedules?.get(host.id);
         out.set(
             host.id,
             await setUpCardTarget({
@@ -313,6 +319,7 @@ export async function cardSetupsFor(
                 ...(host.record ? { record: host.record } : {}),
                 ...(host.device ? { device: host.device } : {}),
                 ...(cut ? { ranges: cut.ranges, rangeSource: cut.source } : {}),
+                ...(schedule ? { schedule } : {}),
             }),
         );
     }
@@ -350,7 +357,13 @@ export function contentTargetsForHosts(
         // like it. Falling back to the hostname keeps a device with no record
         // recognisable.
         const name = rec?.name ?? dev?.hostname ?? ip;
-        const label = name.toLowerCase() === ip.toLowerCase() ? ip : `${name} (${ip})`;
+        // A controller written by card is named by the card: that is where
+        // its files go, whatever the box is doing.
+        const label = rec?.cardFolder
+            ? `${name} (card at ${rec.cardFolder})`
+            : name.toLowerCase() === ip.toLowerCase()
+              ? ip
+              : `${name} (${ip})`;
 
         // A box that plays from its own card is reached through its driver, not
         // through FPP's file API, and has to have been set up first: the setup
@@ -383,7 +396,9 @@ export function contentTargetsForHosts(
             ...(dev?.firmwareVersion ? { version: dev.firmwareVersion } : {}),
             ...((dev?.model ?? rec?.model) ? { platform: dev?.model ?? rec?.model } : {}),
             ...(host.unsupportedReason ? { supported: false, unsupportedReason: host.unsupportedReason } : {}),
-            ...(dev?.unreachable && !presumed ? { supported: false, unsupportedReason: 'not responding' } : {}),
+            ...(dev?.unreachable && !presumed && !rec?.cardFolder
+                ? { supported: false, unsupportedReason: 'not responding' }
+                : {}),
             ...(cardReason ? { supported: false, unsupportedReason: cardReason } : {}),
         });
     }
@@ -804,14 +819,14 @@ export async function buildContentPlan(
         ...(playlistName ? { playlistName } : {}),
         // A matrix player wants its own cut of the media; xLights names those
         // `Song-<host>.<ext>` beside the original, so look there first.
-        async resolveMedia(sequence, target) {
+        async resolveMedia(sequence, target, resolve?: ContentResolveOptions) {
             // A card controller's audio is its own question: a Genius has none
             // at all, and a HinksPix plays a format built here.
             const card = opts.cards?.get(target.id)?.setup;
             if (card) {
                 const workspace = opts.workspace;
                 if (!workspace) return null;
-                return resolveCardMedia(card, sequence, sequence.media, cardContext(workspace.dir));
+                return resolveCardMedia(card, sequence, sequence.media, cardContext(workspace.dir), resolve);
             }
             if (!sequence.media) return undefined;
             const dir = mediaDirs.get(sequence.name);
@@ -894,7 +909,13 @@ export function contentHostNames(hosts: ContentHost[]): ContentHostNames {
 
 export function toContentDistRun(
     snapshot: ContentSyncSnapshot,
-    meta: { opId: string; checkOnly: boolean; trigger: ContentDistTrigger; names?: ContentHostNames },
+    meta: {
+        opId: string;
+        checkOnly: boolean;
+        scheduleOnly?: boolean;
+        trigger: ContentDistTrigger;
+        names?: ContentHostNames;
+    },
 ): ContentDistRun {
     const targets: ContentDistTargetProgress[] = snapshot.targets.map((t) => ({
         id: t.id,
@@ -914,6 +935,7 @@ export function toContentDistRun(
         opId: meta.opId,
         startedAt: iso(snapshot.startedAtMs),
         checkOnly: meta.checkOnly,
+        ...(meta.scheduleOnly ? { scheduleOnly: true } : {}),
         trigger: meta.trigger,
         fraction: snapshot.fraction,
         bytesSent: targets.reduce((n, t) => n + t.bytesSent, 0),
@@ -931,6 +953,7 @@ function toItem(item: ContentSyncTargetReport['items'][number]): ContentDistItem
         bytes: item.bytes,
         ms: item.ms,
         ...(item.method ? { method: item.method as ContentUploadMethod } : {}),
+        ...(item.warnings?.length ? { warnings: item.warnings } : {}),
     };
 }
 
@@ -954,17 +977,38 @@ function toTargetReport(t: ContentSyncTargetReport, names?: ContentHostNames): C
 
 export function toContentDistReport(
     report: ContentSyncReport,
-    meta: { checkOnly: boolean; trigger: ContentDistTrigger; names?: ContentHostNames },
+    meta: { checkOnly: boolean; scheduleOnly?: boolean; trigger: ContentDistTrigger; names?: ContentHostNames },
 ): ContentDistReport {
     return {
         startedAt: iso(report.startedAtMs),
         finishedAt: iso(report.finishedAtMs),
         checkOnly: meta.checkOnly,
+        ...(meta.scheduleOnly ? { scheduleOnly: true } : {}),
         cancelled: report.cancelled,
         trigger: meta.trigger,
         targets: report.targets.map((t) => toTargetReport(t, meta.names)),
         totals: { ...report.totals },
     };
+}
+
+/**
+ * The devices a run left behind the show, each with its reason, as the one
+ * line the screen shows for a failed run.
+ */
+export function failedDevicesText(report: ContentDistReport): string {
+    const failed = report.targets.filter(contentTargetFailed);
+    const why = (t: ContentDistTargetReport): string => {
+        if (t.note) return t.note;
+        const bad = t.items.filter((i) => i.action === 'failed');
+        if (bad.length === 1) return bad[0].reason || `${bad[0].name} failed`;
+        return `${bad.length} files failed (${bad[0].name}: ${bad[0].reason || 'no reason given'})`;
+    };
+    const named = failed.map((t) => `${t.name ?? t.label}: ${why(t)}`);
+    const shown = named.slice(0, 3);
+    const more = named.length - shown.length;
+    const list = shown.join('; ') + (more > 0 ? `; and ${more} more` : '');
+    if (report.targets.length === 1) return list;
+    return `${failed.length} of ${report.targets.length} devices failed: ${list}`;
 }
 
 /**

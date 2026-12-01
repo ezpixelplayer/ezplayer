@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ContentDistReport } from '@ezplayer/ezplayer-core';
-import { formatReport, parseArgs, resolveTargetIds } from './distribute.js';
+import { formatReport, parseArgs, resolveTargetIds, runOutlivedRequest } from './distribute.js';
 
 describe('distribute arguments', () => {
     it('collects targets, sequences and flags', () => {
@@ -19,14 +19,45 @@ describe('distribute arguments', () => {
             sequences: ['a.fseq', 'b.fseq'],
             check: true,
             force: false,
+            scheduleOnly: false,
             json: true,
         });
+    });
+
+    it('takes a schedule-only send, alone or as a check', () => {
+        expect(parseArgs(['Porch', '--schedule-only'])).toMatchObject({ targets: ['Porch'], scheduleOnly: true });
+        expect(parseArgs(['--schedule-only', '--check'])).toMatchObject({ scheduleOnly: true, check: true });
+        expect(parseArgs(['--schedule-only', '--force'])).toHaveProperty('error');
+        expect(parseArgs(['--schedule-only', '--sequence', 'a.fseq'])).toHaveProperty('error');
     });
 
     it('refuses a check that is also forced, and an unknown option', () => {
         expect(parseArgs(['--check', '--force'])).toHaveProperty('error');
         expect(parseArgs(['--bogus'])).toHaveProperty('error');
         expect(parseArgs(['--sequence'])).toHaveProperty('error');
+    });
+});
+
+describe('distribute outliving its request', () => {
+    const report = (startedAt: string) => ({ contentDist: { lastReport: { startedAt } } }) as never;
+    const running = (startedAt: string) => ({ contentDist: { run: {}, lastReport: { startedAt } } }) as never;
+
+    it('waits for a run the state still shows, then takes its report', async () => {
+        const states = [running('t0'), running('t0'), report('t1')];
+        expect(await runOutlivedRequest(report('t0'), async () => states.shift()!, 1)).toBe(true);
+        expect(states).toEqual([]);
+    });
+
+    it('calls a request that left no run and no new report refused', async () => {
+        expect(await runOutlivedRequest(report('t0'), async () => report('t0'), 1)).toBe(false);
+    });
+
+    it('gives up when the app cannot be read', async () => {
+        expect(
+            await runOutlivedRequest(report('t0'), async () => {
+                throw new Error('down');
+            }),
+        ).toBe(false);
     });
 });
 

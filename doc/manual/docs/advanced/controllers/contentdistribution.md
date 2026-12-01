@@ -22,6 +22,7 @@ For each song in the show, EZPlayer sends:
 - **The sequence/slice.**  If the device is a remote responsible for part of the layout, it is sent only the channels it needs, not the whole show, for example `sliced to 12,288 of 92,775 channels`.
 - **The audio**, when the song has any.  This is converted to the format used by the device.
 - **An inventory playlist**, listing everything that was put there, so it can be found and played on the device.  This is a list, not a schedule, and is only intended as a starting point for your show setup.
+- **A schedule**, for a Player that runs from its own card (a HinksPix).  See [Playing by schedule from a card](#playing-by-schedule-from-a-card).
 
 ## Controllers that play from their own card
 
@@ -29,6 +30,18 @@ For each song in the show, EZPlayer sends:
 - A **Falcon** (V4 or V5 board) needs to have an SD card installed.
 - A **Genius** needs firmware 2.x+ and an SD card installed.
 - **FPP** cape controllers and stand-alone players.
+
+### Playing by schedule from a card
+
+A HinksPix marked as a **Player** keeps playlists and a weekly schedule on its card, and EZPlayer writes both.  By default the show's own schedule is baked down to what the card can follow: for each day of the coming week, the windows that would play and the sequences in each, so the card plays the same songs at the same times.  **Edit record** can set a Player to play every sequence in the show all day instead.
+
+The card knows weekdays, not dates, and runs on its own clock, which is set when the schedule is written.  What it cannot do the way the show does is listed in the report: a background sequence (the card is dark between windows), an intro or outro on a repeating playlist (the card plays them on every pass), a window that runs past midnight or is interrupted by a higher-priority schedule (the card starts its list again), and a schedule that changes within the week or after it.  Send the schedule again when the show's schedule changes, when a week with different dates begins, and after the clocks change.
+
+**Distribute content** writes the schedule along with the files.  **Send schedule** in the controller's menu writes only the playlists and schedule, for the files already on the card.
+
+### Writing the card in a card reader
+
+Sending files to a HinksPix over the network is slow, and a controller may not be on the network at all.  Instead, take its card out, put it in a card reader on the player computer, and give the controller's record a **Card folder** (**Edit record**) naming the card's drive.  From then on **Distribute content** and **Send schedule** write that controller's sequences, audio, playlists and schedule to the folder, and nothing is sent to the controller itself, which can be switched off.  The run fails for that controller when the folder is not there.  When it is done, put the card back, and set the controller's clock and MASTER mode on its own web page if they are not already.  Clear the folder to send over the network again.
 
 ### Audio on a device playing by itself
 
@@ -131,4 +144,4 @@ Content files are only half of what a remote needs; the other half is being told
 
 **A transfer failed.**  Check free space on the device first; a show's sequences can be large, and a sliced sequence for a remote may be substantial, especially for those that only support uncompressed sequences.  Try running **Distribute now** again.
 
-**The device has the files but will not play them.**  Distribution puts files and an inventory playlist on the device; it does not schedule anything there.  Check the device's playback mode and schedule.  For remotes, check the [**Sync Output**](#sync-output) EZPlayer setting.
+**The device has the files but will not play them.**  Distribution puts files and an inventory playlist on the device; apart from a HinksPix Player, it does not schedule anything there.  Check the device's playback mode and schedule.  For remotes, check the [**Sync Output**](#sync-output) EZPlayer setting.

@@ -21,16 +21,19 @@
 import * as path from 'path';
 import { promises as fsp } from 'fs';
 import { spawn } from 'node:child_process';
-import type { DiscoveredController, KnownController } from '@ezplayer/ezplayer-core';
+import type { CardSchedule, DiscoveredController, KnownController } from '@ezplayer/ezplayer-core';
 import { contentRoleOf } from '@ezplayer/ezplayer-core';
 import type {
     BaseController,
+    ContentBlob,
     ContentMediaSource,
+    ContentResolveOptions,
     ContentSequenceSource,
     ContentTargetAdapter,
     ControllerContentArm,
     ControllerContentProfile,
     ControllerMediaFormat,
+    ControllerStandaloneSchedule,
     HseqLayout,
     HseqSegment,
     HseqSpec,
@@ -41,9 +44,11 @@ import {
     HINKS_AU_BYTES_PER_SECOND,
     HINKS_AU_CHANNELS,
     HINKS_AU_SAMPLE_RATE,
+    HINKSPIX_CARD_FORMAT,
     HSEQ_HEADER_BYTES,
     HseqWriter,
     blobFromFile,
+    cardFolderDevice,
     controllerTargetAdapter,
     hinksFileName,
     hseqGatherRanges,
@@ -81,9 +86,10 @@ export interface CardTargetSetup {
     /**
      * The connected driver, kept for the rest of the run: the transfer, the
      * playlist and the player role are three writes to one device, and a fresh
-     * probe for each costs a second the operator watches.
+     * probe for each costs a second the operator watches. Absent for a card
+     * written in a reader, which has no device to connect to.
      */
-    driver: BaseController;
+    driver?: BaseController;
     arm: ControllerContentArm;
     /** Channels this box drives, for the cut it gets. */
     ranges?: FseqRange[];
@@ -102,6 +108,25 @@ export interface CardSetupInput {
     device?: DiscoveredController;
     ranges?: FseqRange[];
     rangeSource?: 'device' | 'xlights' | 'remainder';
+    /** What a box armed as a standalone player is told to play, and when. */
+    schedule?: ControllerStandaloneSchedule;
+}
+
+/** The baked week in the library's terms, for the device's registration. */
+export function toStandaloneSchedule(baked: CardSchedule): ControllerStandaloneSchedule {
+    return {
+        playlists: baked.playlists.map((p) => ({
+            name: p.name,
+            entries: p.items.map((i) => ({
+                sequence: i.sequence,
+                ...(i.gapSeconds !== undefined ? { gapSeconds: i.gapSeconds } : {}),
+            })),
+        })),
+        days: baked.days.map((d) =>
+            d.map((w) => ({ startTime: w.start, endTime: w.end, playlist: w.playlist, loop: w.loop })),
+        ),
+        ...(baked.warnings.length ? { warnings: baked.warnings } : {}),
+    };
 }
 
 export interface CardSetupResult {
@@ -117,6 +142,7 @@ export interface CardSetupResult {
  * reason, which the run reports against that device rather than dropping it.
  */
 export async function setUpCardTarget(input: CardSetupInput): Promise<CardSetupResult> {
+    if (input.record?.cardFolder) return setUpCardFolderTarget(input, input.record.cardFolder);
     let probe;
     try {
         probe = await probeController(input.ip, input.proxy, {
@@ -157,10 +183,53 @@ export async function setUpCardTarget(input: CardSetupInput): Promise<CardSetupR
                 // files go; the adapter would be doing it a second time.
                 setMode: false,
                 transport: `${driver.driverName} card`,
+                ...(arm === 'standalone' && input.schedule ? { standaloneSchedule: input.schedule } : {}),
             }),
             ...(input.ranges ? { ranges: input.ranges } : {}),
             ...(input.rangeSource ? { rangeSource: input.rangeSource } : {}),
             ...(hseq ? { hseq } : {}),
+        },
+    };
+}
+
+/**
+ * A controller whose card is in a card reader: its files go to the folder and
+ * nothing is asked of the box, so the family comes from the record, and the
+ * folder has to be there before anything is built for it.
+ */
+async function setUpCardFolderTarget(input: CardSetupInput, folder: string): Promise<CardSetupResult> {
+    const driverType = input.driverType ?? input.device?.driverType;
+    if (driverType !== 'HinksPix') {
+        return {
+            unsupportedReason: `a card folder is only written for a HinksPix, and this is ${driverType ?? 'another family'}`,
+        };
+    }
+    const device = cardFolderDevice(HINKSPIX_CARD_FORMAT, folder);
+    const missing = await device.absent();
+    if (missing) return { unsupportedReason: missing };
+    const hseq = hseqLayoutFor(input.record);
+    if (!hseq) {
+        return {
+            unsupportedReason:
+                'no port layout for this controller in the show, and a HinksPix sequence is built from its ports',
+        };
+    }
+    const arm = armForRecord(input.record, input.device);
+    return {
+        setup: {
+            id: input.id,
+            ip: input.ip,
+            profile: HINKSPIX_CARD_FORMAT.contentProfile,
+            arm,
+            adapter: controllerTargetAdapter(device, {
+                arm,
+                setMode: false,
+                transport: `${device.driverName} at ${folder}`,
+                ...(arm === 'standalone' && input.schedule ? { standaloneSchedule: input.schedule } : {}),
+            }),
+            ...(input.ranges ? { ranges: input.ranges } : {}),
+            ...(input.rangeSource ? { rangeSource: input.rangeSource } : {}),
+            hseq,
         },
     };
 }
@@ -232,6 +301,8 @@ function perTargetName(targetId: string, name: string): string {
 }
 
 const stemOf = (name: string): string => path.basename(name, path.extname(name));
+
+const EMPTY_BLOB: ContentBlob = { size: 0, read: async () => new Uint8Array(0) };
 
 /**
  * The sequence as one card controller needs it.
@@ -441,6 +512,7 @@ export async function resolveCardMedia(
     sequence: ContentSequenceSource,
     source: ContentMediaSource | undefined,
     ctx: CardEncodeContext,
+    opts?: ContentResolveOptions,
 ): Promise<ContentMediaSource | undefined | null> {
     const media = setup.profile.media;
     if (!media?.formats.length) return null;
@@ -448,6 +520,16 @@ export async function resolveCardMedia(
 
     const want = media.formats[0];
     const have = path.extname(source.name).replace('.', '').toLowerCase();
+    if (opts?.namesOnly) {
+        // The name alone, without the conversion behind it.
+        const name =
+            want === 'au'
+                ? hinksFileName(stemOf(sequence.name), '.au')
+                : want === 'wav'
+                  ? `${stemOf(source.name) || stemOf(sequence.name)}.wav`
+                  : source.name;
+        return { name, size: 0, blob: EMPTY_BLOB };
+    }
     if (want === 'au') return buildHinksAu(setup, sequence, source, ctx);
     if (want === 'wav') return buildWav(setup, sequence, source, ctx);
     // A family that takes the show's own file as it is (FPP's own path does not

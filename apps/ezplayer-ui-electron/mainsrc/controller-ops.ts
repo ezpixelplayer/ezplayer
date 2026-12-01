@@ -23,11 +23,15 @@ import type {
     KnownController,
     NetworkPolicy,
     PlaybackSettings,
+    PlaylistRecord,
+    ScheduledPlaylist,
     SequenceRecord,
 } from '@ezplayer/ezplayer-core';
 import {
     activeStateFrom,
     applyOverrides,
+    bakeCardSchedule,
+    contentFamilyOf,
     ipInCidr,
     contentRoleOf,
     isPlayerOnlyRecord,
@@ -51,7 +55,12 @@ import type {
     VirtualMatrixConfig,
     VirtualMatrixInfo,
 } from '@ezplayer/epp-controllers';
-import { ContentSyncRun, universeOutputIntentsFrom, type BaseController } from '@ezplayer/epp-controllers';
+import {
+    ContentSyncRun,
+    universeOutputIntentsFrom,
+    type BaseController,
+    type ControllerStandaloneSchedule,
+} from '@ezplayer/epp-controllers';
 
 /**
  * How the show's player's send list differs from the layout; undefined for
@@ -63,8 +72,9 @@ function sendListDriftFor(dev: DiscoveredController, driver: BaseController | un
     return driver.describeSendListDrift(universeOutputIntentsFrom(state.known ?? []));
 }
 import type { SliceWorkspace } from './content-dist.js';
-import type { CardSetupResult } from './content-dist-cards.js';
+import { toStandaloneSchedule, type CardSetupResult } from './content-dist-cards.js';
 import {
+    DEFAULT_CONTENT_PLAYLIST,
     buildContentPlan,
     cardSetupsFor,
     contentAutoDecision,
@@ -75,6 +85,7 @@ import {
     contentTargetsForHosts,
     proxyForDevice,
     createSliceWorkspace,
+    failedDevicesText,
     isContentTarget,
     recordFor,
     slicingPlanFor,
@@ -210,6 +221,9 @@ function parseRecord(data: unknown): EzpControllerRecord | null {
     if (typeof o.fpsOverride === 'number') r.fpsOverride = o.fpsOverride;
     if (typeof o.forceLocalIP === 'string' && o.forceLocalIP.trim()) r.forceLocalIP = o.forceLocalIP.trim();
     if (typeof o.notes === 'string') r.notes = o.notes;
+    if (o.portSettings === 'managed' || o.portSettings === 'controller') r.portSettings = o.portSettings;
+    if (o.cardSchedule === 'show' || o.cardSchedule === 'always') r.cardSchedule = o.cardSchedule;
+    if (typeof o.cardFolder === 'string' && o.cardFolder.trim()) r.cardFolder = o.cardFolder.trim();
     return r;
 }
 
@@ -793,7 +807,7 @@ async function runRecord(command: Extract<ControllerCommand, { cmd: 'record' }>)
     const existing = records.find((r) => r.name === name);
     // A patch is a merge, so "clear the override" arrives as an explicit 0
     // (or an empty address, or an empty port-settings choice).
-    const { portSettings, ...rest } = patch;
+    const { portSettings, cardSchedule, cardFolder, ...rest } = patch;
     const merged: EzpControllerRecord = { ...(existing ?? { name }), ...rest, name };
     if (merged.fpsOverride !== undefined && !(merged.fpsOverride > 0)) delete merged.fpsOverride;
     if (merged.forceLocalIP !== undefined) {
@@ -804,6 +818,15 @@ async function runRecord(command: Extract<ControllerCommand, { cmd: 'record' }>)
     if (portSettings !== undefined) {
         if (portSettings) merged.portSettings = portSettings;
         else delete merged.portSettings;
+    }
+    if (cardSchedule !== undefined) {
+        if (cardSchedule) merged.cardSchedule = cardSchedule;
+        else delete merged.cardSchedule;
+    }
+    if (cardFolder !== undefined) {
+        const folder = cardFolder.trim();
+        if (folder) merged.cardFolder = folder;
+        else delete merged.cardFolder;
     }
 
     const dir = recordsDir(recordsShowFolder);
@@ -1472,6 +1495,9 @@ async function runUpload(
 /** What the player is currently showing, supplied by the owner of that state. */
 export interface ContentSourceInfo {
     sequences: SequenceRecord[];
+    /** The playlists and schedule a card player's week is baked from. */
+    playlists?: PlaylistRecord[];
+    schedule?: ScheduledPlaylist[];
     settings?: PlaybackSettings;
     /** Where derived audio lives, so a run sends what playback would decode. */
     showFolder?: string;
@@ -1674,6 +1700,9 @@ async function reconcilePlayerModes(
         const rec = recordFor(dev, state.known ?? []);
         const want = rec ? layoutPlayerMode(rec) : undefined;
         if (!rec || !want) continue;
+        // A controller written by card is not touched over the network; its
+        // role is set at the box, and the report says so.
+        if (rec.cardFolder) continue;
         const drift = playerModeDrift(dev.mode, want, dev.driverType);
         // A known, agreeing mode needs nothing; an unread one is worth a write.
         if (dev.mode && !drift) continue;
@@ -1712,11 +1741,14 @@ async function reconcilePlayerModes(
             // controller, and "set to remote" alone does not convey that
             // something was wrong and is now different.
             notes.push(drift ? `${rec.name}: was "${dev.mode}", set to ${want}` : `${rec.name} set to ${want}`);
-            // The mode is read at daemon start, so it takes a restart to hold.
-            const applied = await driver.applyConfig();
-            if (!applied.success) {
-                notes.push(`${rec.name} did not restart: ${applied.message ?? 'unknown error'}`);
-                continue;
+            // FPP reads the mode at daemon start, so there it takes a restart
+            // to hold; a HinksPix is in its new role at once.
+            if (driver.playerModeNeedsRestart) {
+                const applied = await driver.applyConfig();
+                if (!applied.success) {
+                    notes.push(`${rec.name} did not restart: ${applied.message ?? 'unknown error'}`);
+                    continue;
+                }
             }
             state.devices[target.id] = { ...dev, mode: want, modeDrift: undefined, seenAt: nowIso() };
         } catch (e) {
@@ -1765,6 +1797,9 @@ async function runDistribute(
     trigger: ContentDistTrigger = 'manual',
 ): Promise<void> {
     const checkOnly = !!command.checkOnly;
+    // A schedule send writes what a card player plays and when, for the files
+    // a distribution already put there; no file moves.
+    const scheduleOnly = !!command.scheduleOnly;
     if (!contentSource) {
         reportDistributeNothingToDo(
             'distribute:none',
@@ -1775,25 +1810,53 @@ async function runDistribute(
         return;
     }
     if (state.contentDist?.run) return; // one at a time; the running op is the answer
-    const { sequences, settings, showFolder } = contentSource();
+    const { sequences, settings, showFolder, playlists, schedule } = contentSource();
 
     // Who is in the show comes from the records, so this works before a scan;
     // a scan only fills in each box's firmware and current contents.
     const known = state.known ?? [];
-    const hosts = contentHostsForShow(known, state.devices, command.ids);
+    let hosts = contentHostsForShow(known, state.devices, command.ids);
+    if (scheduleOnly) {
+        // Only a Player that runs from its own card has a schedule to take.
+        hosts = hosts.filter(
+            (h) => h.role === 'player' && (!h.device || contentFamilyOf(h.device.driverType) === 'card'),
+        );
+    }
     // Membership first and cheaply, so a show with nowhere to send is refused
     // before anything is probed; the real specs are built once the card
     // controllers have said what they can take.
     if (!contentTargetsForHosts(hosts, known).length) {
         reportDistributeNothingToDo(
             'distribute:none',
-            known.length
-                ? 'No controller in this show plays its own copy — mark a player or a remote first.'
-                : 'No controllers are known yet — open a show with an xLights layout, or scan.',
+            scheduleOnly
+                ? 'No controller in this show is a Player that runs from its own card.'
+                : known.length
+                  ? 'No controller in this show plays its own copy — mark a player or a remote first.'
+                  : 'No controllers are known yet — open a show with an xLights layout, or scan.',
             origin,
             checkOnly,
         );
         return;
+    }
+
+    // A card player is told what to play by the week: the show's schedule
+    // baked down to what the card can follow, or everything all day.
+    const schedules = new Map<string, ControllerStandaloneSchedule>();
+    for (const host of hosts) {
+        if (host.role !== 'player' || !host.record) continue;
+        schedules.set(
+            host.id,
+            toStandaloneSchedule(
+                bakeCardSchedule({
+                    mode: host.record.cardSchedule ?? 'show',
+                    sequences,
+                    playlists: playlists ?? [],
+                    schedule: schedule ?? [],
+                    now: Date.now(),
+                    playlistName: settings?.contentDistribution?.playlistName ?? DEFAULT_CONTENT_PLAYLIST,
+                }),
+            ),
+        );
     }
 
     // An FPP running as a remote only drives its own channels, so it is sent a
@@ -1805,7 +1868,7 @@ async function runDistribute(
     // Each controller that plays from its own card is connected to once, here:
     // its firmware is what says which file to build for it, and the driver
     // that answers is the one the transfer, the playlist and the role all use.
-    const cards = await cardSetupsFor(hosts, known, slicing);
+    const cards = await cardSetupsFor(hosts, known, slicing, schedules);
     const targets = contentTargetsForHosts(hosts, known, cards);
     // A card controller always gets a file built for it -- the show's own fseq
     // is zstd, which none of them can read -- so it always needs a workspace.
@@ -1832,9 +1895,12 @@ async function runDistribute(
     }
     for (const s of skipped) console.warn(`[controller-ops] not distributing ${s.name}: ${s.reason}`);
 
-    const label = `${checkOnly ? 'Check' : 'Distribute'}${command.force ? ' (forced)' : ''} ${
-        plan.sequences.length
-    } sequence${plan.sequences.length === 1 ? '' : 's'} to ${targets.length} device${targets.length === 1 ? '' : 's'}`;
+    const devices = `${targets.length} device${targets.length === 1 ? '' : 's'}`;
+    const label = scheduleOnly
+        ? `${checkOnly ? 'Check the schedule for' : 'Send the schedule to'} ${devices}`
+        : `${checkOnly ? 'Check' : 'Distribute'}${command.force ? ' (forced)' : ''} ${
+              plan.sequences.length
+          } sequence${plan.sequences.length === 1 ? '' : 's'} to ${devices}`;
     const op = newOp('distribute', `distribute:${targets.map((t) => t.id).join(',')}`, label, origin);
     state.operations[op.id] = op;
     const started = waitForSlot(op);
@@ -1855,21 +1921,20 @@ async function runDistribute(
             publish();
         }
 
-        // Each target takes the role its layout record asks for, set the way a
-        // config upload would: a device left in the last show's role would play
-        // the whole show when it should follow, or the reverse. A check run only
-        // reports the disagreement.
-        const modeNotes = await reconcilePlayerModes(targets, checkOnly, cards);
-        if (modeNotes.length) {
-            console.warn('[controller-ops] distribute role notes:', modeNotes);
-            op.label += ` (${modeNotes.join('; ')})`;
-            publish();
-        }
-
-        const run = new ContentSyncRun(plan, targets, { dryRun: checkOnly, force: !!command.force });
+        const run = new ContentSyncRun(plan, targets, {
+            dryRun: checkOnly,
+            force: !!command.force,
+            ...(scheduleOnly ? { registerOnly: true } : {}),
+        });
         contentRun = run;
         const pushProgress = () => {
-            contentDistState().run = toContentDistRun(run.snapshot, { opId: op.id, checkOnly, trigger, names });
+            contentDistState().run = toContentDistRun(run.snapshot, {
+                opId: op.id,
+                checkOnly,
+                scheduleOnly,
+                trigger,
+                names,
+            });
             publish();
         };
         pushProgress();
@@ -1878,11 +1943,25 @@ async function runDistribute(
         const report = await run.run();
         lastContentRunMs = Date.now();
 
+        // Each target takes the role its layout record asks for, set the way a
+        // config upload would: a device left in the last show's role would play
+        // the whole show when it should follow, or the reverse. A check run only
+        // reports the disagreement. The role goes after the content, as xLights
+        // sends it: a HinksPix made MASTER starts playing its card at once, and
+        // its one command socket stays busy after the role byte, which the
+        // file transfer would then wait on.
+        const modeNotes = await reconcilePlayerModes(targets, checkOnly, cards);
+        if (modeNotes.length) {
+            console.warn('[controller-ops] distribute role notes:', modeNotes);
+            op.label += ` (${modeNotes.join('; ')})`;
+            publish();
+        }
+
         // The queue names songs still waiting to be delivered, so anything
         // this run delivered to every target has stopped waiting -- however
         // the run was started. A run narrowed to some devices says nothing
         // about the rest, and a failed item is still outstanding.
-        if (!checkOnly && !report.cancelled && !command.ids?.length) {
+        if (!checkOnly && !scheduleOnly && !report.cancelled && !command.ids?.length) {
             const failed = new Set<string>();
             for (const t of report.targets) {
                 for (const item of t.items) if (item.action === 'failed') failed.add(item.name);
@@ -1896,7 +1975,7 @@ async function runDistribute(
 
         const cd = contentDistState();
         delete cd.run;
-        cd.lastReport = toContentDistReport(report, { checkOnly, trigger, names });
+        cd.lastReport = toContentDistReport(report, { checkOnly, scheduleOnly, trigger, names });
         delete cd.autoHold;
 
         // Each device's row learns what it now holds.
@@ -1909,7 +1988,7 @@ async function runDistribute(
         op.finishedAt = nowIso();
         if (report.totals.targetsFailed > 0) {
             op.status = 'error';
-            op.error = `${report.totals.targetsFailed} of ${report.totals.targets} device(s) failed`;
+            op.error = failedDevicesText(cd.lastReport);
         }
     } catch (err) {
         delete contentDistState().run;
