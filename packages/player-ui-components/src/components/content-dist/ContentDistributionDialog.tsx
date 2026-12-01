@@ -99,7 +99,7 @@ export const ContentDistributionDialog: React.FC<{ open: boolean; onClose: () =>
                 {run && (
                     <Box sx={{ mb: 3 }}>
                         <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                            {run.checkOnly ? 'Checking' : 'Sending'}
+                            {run.scheduleOnly ? 'Sending the schedule' : run.checkOnly ? 'Checking' : 'Sending'}
                             {run.bytesTotal > 0 && ` — ${formatBytes(run.bytesSent)} of ${formatBytes(run.bytesTotal)}`}
                         </Typography>
                         <LinearProgress variant="determinate" value={Math.round(run.fraction * 100)} sx={{ mb: 2 }} />
@@ -165,7 +165,11 @@ export const ContentDistributionDialog: React.FC<{ open: boolean; onClose: () =>
                 {report && (
                     <>
                         <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-                            {report.checkOnly ? 'Last check' : 'Last distribution'}
+                            {report.scheduleOnly
+                                ? 'Last schedule send'
+                                : report.checkOnly
+                                  ? 'Last check'
+                                  : 'Last distribution'}
                             {report.cancelled && ' (cancelled)'}
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
@@ -274,7 +278,7 @@ export const ContentDistributionDialog: React.FC<{ open: boolean; onClose: () =>
                                                                     item.bytes > 0
                                                                         ? ` — ${formatBytes(item.bytes)} in ${formatDuration(item.ms)}`
                                                                         : ''
-                                                                }`}
+                                                                }${item.warnings?.length ? ` — ${item.warnings.join(' ')}` : ''}`}
                                                             >
                                                                 <Chip
                                                                     size="small"

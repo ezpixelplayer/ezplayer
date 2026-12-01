@@ -4,7 +4,12 @@
  * which owns the show, the controller records and the report.
  */
 
-import type { ContentDistReport, ContentDistTargetReport, ContentItemAction } from '@ezplayer/ezplayer-core';
+import type {
+    ContentDistReport,
+    ContentDistTargetReport,
+    ContentItemAction,
+    ControllerOpsState,
+} from '@ezplayer/ezplayer-core';
 import { contentTargetFailed } from '@ezplayer/ezplayer-core';
 import { getOpsState, isIpv4, postCommand, resolveHost, unreachableHint } from '../ezp-client.js';
 
@@ -15,17 +20,27 @@ export interface DistributeArgs {
     sequences: string[];
     check: boolean;
     force: boolean;
+    /** Write the card players' playlists and schedule; move no files. */
+    scheduleOnly: boolean;
     json: boolean;
     host?: string;
 }
 
 export function parseArgs(args: string[]): DistributeArgs | { error: string } {
-    const out: DistributeArgs = { targets: [], sequences: [], check: false, force: false, json: false };
+    const out: DistributeArgs = {
+        targets: [],
+        sequences: [],
+        check: false,
+        force: false,
+        scheduleOnly: false,
+        json: false,
+    };
     for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (a === '--host') out.host = args[++i];
         else if (a === '--check') out.check = true;
         else if (a === '--force') out.force = true;
+        else if (a === '--schedule-only') out.scheduleOnly = true;
         else if (a === '--json') out.json = true;
         else if (a === '--sequence') {
             const v = args[++i];
@@ -35,6 +50,11 @@ export function parseArgs(args: string[]): DistributeArgs | { error: string } {
         else return { error: `unrecognized argument '${a}'` };
     }
     if (out.check && out.force) return { error: '--check and --force cannot be combined' };
+    if (out.scheduleOnly && (out.force || out.sequences.length)) {
+        return {
+            error: '--schedule-only writes the schedule for what is already there; it takes no --force or --sequence',
+        };
+    }
     return out;
 }
 
@@ -99,13 +119,20 @@ function formatTarget(t: ContentDistTargetReport): string[] {
         lines.push(
             `  ${ACTION_LABEL[i.action].padEnd(8)} ${i.kind.padEnd(9)} ${i.name}${detail ? `  (${detail})` : ''}`,
         );
+        for (const w of i.warnings ?? []) lines.push(`           note: ${w}`);
     }
     return lines;
 }
 
 /** The report as text, one block per device. */
 export function formatReport(r: ContentDistReport): string {
-    const kind = r.checkOnly ? 'Check (nothing sent)' : r.cancelled ? 'Distribution (cancelled)' : 'Distribution';
+    const kind = r.scheduleOnly
+        ? `Schedule${r.checkOnly ? ' check (nothing written)' : r.cancelled ? ' (cancelled)' : ''}`
+        : r.checkOnly
+          ? 'Check (nothing sent)'
+          : r.cancelled
+            ? 'Distribution (cancelled)'
+            : 'Distribution';
     const lines = [`${kind} — ${new Date(r.startedAt).toLocaleString()}, ${seconds(r.startedAt, r.finishedAt)}`];
     if (r.note) lines.push(r.note);
     const t = r.totals;
@@ -125,6 +152,30 @@ export function formatReport(r: ContentDistReport): string {
         lines.push(...formatTarget(target));
     }
     return lines.join('\n');
+}
+
+/**
+ * Whether a distribution started for a request that failed: true once a run
+ * seen in the state has ended, or a new report has appeared; false when the
+ * state shows neither, which is a request that was refused.
+ */
+export async function runOutlivedRequest(
+    before: ControllerOpsState,
+    getState: () => Promise<ControllerOpsState>,
+    pollMs = 2000,
+): Promise<boolean> {
+    for (;;) {
+        let state: ControllerOpsState;
+        try {
+            state = await getState();
+        } catch {
+            return false;
+        }
+        if (!state.contentDist?.run) {
+            return state.contentDist?.lastReport?.startedAt !== before.contentDist?.lastReport?.startedAt;
+        }
+        await new Promise((r) => setTimeout(r, pollMs));
+    }
 }
 
 export async function run(args: string[]): Promise<number> {
@@ -155,10 +206,18 @@ export async function run(args: string[]): Promise<number> {
         return 1;
     }
 
-    const what = parsed.sequences.length ? `${parsed.sequences.length} sequence(s)` : 'the show';
-    const where = ids.length ? `${ids.length} device(s)` : 'every device that holds content';
+    const what = parsed.scheduleOnly
+        ? 'the schedule'
+        : parsed.sequences.length
+          ? `${parsed.sequences.length} sequence(s)`
+          : 'the show';
+    const where = ids.length
+        ? `${ids.length} device(s)`
+        : parsed.scheduleOnly
+          ? 'every player that runs from its own card'
+          : 'every device that holds content';
     process.stderr.write(
-        `${parsed.check ? 'Checking' : parsed.force ? 'Sending all of' : 'Distributing'} ${what} to ${where}…\n`,
+        `${parsed.check ? 'Checking' : parsed.force ? 'Sending all of' : parsed.scheduleOnly ? 'Sending' : 'Distributing'} ${what} to ${where}…\n`,
     );
     try {
         // A transfer runs until it ends: the show's files can be gigabytes.
@@ -170,12 +229,17 @@ export async function run(args: string[]): Promise<number> {
                 ...(parsed.sequences.length ? { sequences: parsed.sequences } : {}),
                 ...(parsed.check ? { checkOnly: true } : {}),
                 ...(parsed.force ? { force: true } : {}),
+                ...(parsed.scheduleOnly ? { scheduleOnly: true } : {}),
             },
             { timeoutMs: 0 },
         );
     } catch (e) {
-        console.error(`distribute: ${(e as Error).message}`);
-        return 1;
+        // The app's HTTP server drops a request after a few minutes while the
+        // run goes on, so a lost connection is waited out in the state.
+        if (!(await runOutlivedRequest(before, () => getOpsState(host)))) {
+            console.error(`distribute: ${(e as Error).message}`);
+            return 1;
+        }
     }
 
     let report: ContentDistReport | undefined;

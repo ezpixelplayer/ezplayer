@@ -10,6 +10,8 @@ import * as path from 'path';
 import { promises as fsp } from 'fs';
 import type {
     CloudPollScheduleEntry,
+    ContentDistItem,
+    ContentDistReport,
     ContentDistTargetReport,
     DiscoveredController,
     KnownController,
@@ -41,6 +43,7 @@ import {
     slicingPlanFor,
     toContentDistReport,
     toContentDistRun,
+    failedDevicesText,
 } from './content-dist.js';
 
 const device = (over: Partial<DiscoveredController> & { ip: string }): DiscoveredController => ({
@@ -189,6 +192,22 @@ describe('content distribution targets', () => {
     it('marks an unreachable device unsupported, so a run does not hang on it', () => {
         const dev = device({ ip: '10.0.0.5', driverType: 'FPP', unreachable: true });
         expect(contentTargetsFor([dev])[0]).toMatchObject({ supported: false, unsupportedReason: 'not responding' });
+    });
+
+    it('names a controller written by card after the card, and does not need the box to answer', () => {
+        const dev = device({ ip: '10.0.0.8', driverType: 'HinksPix', unreachable: true });
+        const rec: KnownController = {
+            name: 'Roof',
+            source: 'xlights',
+            address: '10.0.0.8',
+            vendor: 'HinksPix',
+            model: 'PRO V3',
+            role: 'player',
+            cardFolder: 'E:\\',
+        };
+        const [target] = contentTargetsForHosts(contentHostsForShow([rec], { [dev.id]: dev }), [rec]);
+        expect(target.label).toBe('Roof (card at E:\\)');
+        expect(target.unsupportedReason).not.toBe('not responding');
     });
 
     it('addresses a proxied device through its proxy', () => {
@@ -925,5 +944,60 @@ describe('a plan that slices', () => {
             await workspace.dispose();
             await fsp.rm(dir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('failedDevicesText', () => {
+    const target = (name: string, extra: Partial<ContentDistTargetReport>): ContentDistTargetReport => ({
+        id: name,
+        label: `${name} (10.0.0.1)`,
+        name,
+        hostName: name,
+        supported: true,
+        items: [],
+        bytesUploaded: 0,
+        startedAt: '2026-11-30T00:00:00.000Z',
+        finishedAt: '2026-11-30T00:00:01.000Z',
+        ...extra,
+    });
+    const report = (targets: ContentDistTargetReport[]): ContentDistReport => ({
+        startedAt: '2026-11-30T00:00:00.000Z',
+        finishedAt: '2026-11-30T00:00:01.000Z',
+        checkOnly: false,
+        cancelled: false,
+        trigger: 'manual',
+        targets,
+        totals: { targets: targets.length, targetsFailed: 0, uploaded: 0, skipped: 0, failed: 0, planned: 0, bytes: 0 },
+    });
+    const failedItem = (name: string, reason: string): ContentDistItem => ({
+        kind: 'sequence',
+        name,
+        action: 'failed',
+        reason,
+        bytes: 1,
+        ms: 1,
+    });
+
+    it('names the one device and why it was passed over', () => {
+        const r = report([target('hinks pro v1', { supported: false, note: 'card not present at D:' })]);
+        expect(failedDevicesText(r)).toBe('hinks pro v1: card not present at D:');
+    });
+
+    it('counts the devices when there were several, with the file that failed on each', () => {
+        const r = report([
+            target('Roof', { items: [failedItem('Song.fseq', 'connection reset')] }),
+            target('Yard', { items: [failedItem('A.fseq', 'x'), failedItem('B.fseq', 'y')] }),
+            target('Tree', {}),
+        ]);
+        expect(failedDevicesText(r)).toBe(
+            '2 of 3 devices failed: Roof: connection reset; Yard: 2 files failed (A.fseq: x)',
+        );
+    });
+
+    it('stops listing after three devices', () => {
+        const r = report(['A', 'B', 'C', 'D', 'E'].map((n) => target(n, { note: 'not responding' })));
+        expect(failedDevicesText(r)).toBe(
+            '5 of 5 devices failed: A: not responding; B: not responding; C: not responding; and 2 more',
+        );
     });
 });

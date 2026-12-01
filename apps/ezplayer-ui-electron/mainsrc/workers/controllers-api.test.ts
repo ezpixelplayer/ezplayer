@@ -139,6 +139,12 @@ describe('controllers API', () => {
             expect(issued).toEqual([command]);
         });
 
+        it('passes a schedule-only send through', async () => {
+            const command = { cmd: 'distribute', ids: [DEVICE_ID], scheduleOnly: true };
+            expect((await post(command)).status).toBe(200);
+            expect(issued).toEqual([command]);
+        });
+
         it('refuses shapes the dispatcher would then have to guess at', async () => {
             for (const bad of [
                 { cmd: 'distribute', ids: 'fpp-a' },
@@ -147,6 +153,7 @@ describe('controllers API', () => {
                 { cmd: 'distribute', sequences: {} },
                 { cmd: 'distribute', checkOnly: 'yes' },
                 { cmd: 'distribute', force: 'everything' },
+                { cmd: 'distribute', scheduleOnly: 1 },
             ]) {
                 const res = await post(bad);
                 expect(res.status, JSON.stringify(bad)).toBe(400);

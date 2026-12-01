@@ -69,6 +69,8 @@ export function applyOverrides(xlights: KnownController[], records: EzpControlle
             fpsOverride: r.fpsOverride,
             forceLocalIPOverride: r.forceLocalIP,
             portSettingsOverride: r.portSettings,
+            cardSchedule: r.cardSchedule,
+            cardFolder: r.cardFolder,
             source: 'both',
         });
     }
@@ -92,6 +94,8 @@ export function applyOverrides(xlights: KnownController[], records: EzpControlle
             fpsOverride: r.fpsOverride,
             forceLocalIPOverride: r.forceLocalIP,
             portSettingsOverride: r.portSettings,
+            cardSchedule: r.cardSchedule,
+            cardFolder: r.cardFolder,
             source: 'ezp',
         });
     }
@@ -163,6 +167,8 @@ export function reconcileControllers(known: KnownController[], devices: Discover
             portSettingsOverride: k.portSettingsOverride,
             defaultBrightness: k.defaultBrightness,
             defaultGamma: k.defaultGamma,
+            cardSchedule: k.cardSchedule,
+            cardFolder: k.cardFolder,
         });
     }
 

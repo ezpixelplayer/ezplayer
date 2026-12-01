@@ -242,6 +242,15 @@ describe('a distribution that cannot start', () => {
         expect(lastReport()?.checkOnly).toBe(true);
     });
 
+    it('says when no card player is there to take a schedule', async () => {
+        setContentSource(() => ({ sequences: [], idle: true }));
+        await expect(
+            dispatchControllerCommand({ cmd: 'distribute', scheduleOnly: true }, 'lan'),
+        ).resolves.toBeUndefined();
+        expect(distributeOps().map((o) => o.status)).toEqual(['done']);
+        expect(lastReport()?.note).toMatch(/No controller in this show is a Player that runs from its own card/);
+    });
+
     it('keeps the last real report when an automatic look finds nothing to do', async () => {
         // An automatic run with nothing to do leaves the last real report alone.
         await expect(distribute()).resolves.toBeUndefined();
@@ -460,6 +469,36 @@ describe('the port-settings choice on a record', () => {
         await dispatchControllerCommand({ cmd: 'record', name: 'K', patch: { portSettings: '' } }, 'lan');
         expect(getControllerOpsState().known?.[0].portSettingsOverride).toBeUndefined();
         expect(getControllerOpsState().known?.[0].fullxLightsControl).toBe(true);
+    });
+});
+
+describe('a record read back from its file', () => {
+    it('keeps the port-settings and card choices across a restart', async () => {
+        const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'ezp-ops-'));
+        await loadControllerRecords(dir);
+        setKnownControllers([
+            {
+                name: 'K',
+                address: '10.0.0.41',
+                active: true,
+                enableState: 'enabled',
+                vendor: 'HinksPix',
+                source: 'xlights',
+            },
+        ]);
+        await dispatchControllerCommand(
+            {
+                cmd: 'record',
+                name: 'K',
+                patch: { portSettings: 'controller', cardSchedule: 'always', cardFolder: ' D:\\ ' },
+            },
+            'lan',
+        );
+        const saved = { portSettingsOverride: 'controller', cardSchedule: 'always', cardFolder: 'D:\\' };
+        expect(getControllerOpsState().known?.[0]).toMatchObject(saved);
+        // The same folder opened again, as at the next start.
+        await loadControllerRecords(dir);
+        expect(getControllerOpsState().known?.[0]).toMatchObject(saved);
     });
 });
 

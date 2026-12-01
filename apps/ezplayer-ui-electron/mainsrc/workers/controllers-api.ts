@@ -102,7 +102,7 @@ function validateCommand(body: unknown): { command?: ControllerCommand; error?: 
             // Everything is optional: no ids means every target that holds
             // content, no sequences means the whole show.
             error = optStrings('ids') ?? optStrings('sequences');
-            for (const flag of ['checkOnly', 'force'] as const) {
+            for (const flag of ['checkOnly', 'force', 'scheduleOnly'] as const) {
                 if (!error && o[flag] !== undefined && typeof o[flag] !== 'boolean') {
                     error = `'distribute' needs '${flag}' to be a boolean`;
                 }

@@ -282,7 +282,7 @@ const USAGE: Record<DispatchableVerb | ControllerSubcommand, { summary: string; 
         summary: 'Send show content to the devices that hold their own copy (via the app).',
         detail:
             'Usage: EZPlayer controller distribute [<name-or-ip> ...] [--check | --force] [--sequence <file.fseq>]...\n' +
-            '                                      [--host <host[:port]>] [--json]\n' +
+            '                                      [--schedule-only] [--host <host[:port]>] [--json]\n' +
             '\n' +
             "Sends the show's sequences and audio to the players and remotes through\n" +
             'the running app, which builds each device its file and keeps the report.\n' +
@@ -294,6 +294,8 @@ const USAGE: Record<DispatchableVerb | ControllerSubcommand, { summary: string; 
             '      --check     report what a send would transfer; send nothing\n' +
             '      --force     send every file, whether or not the device holds it\n' +
             '      --sequence  only this sequence file (repeatable); default the whole show\n' +
+            '      --schedule-only  write the playlists and weekly schedule a card player\n' +
+            '                  (HinksPix) runs from, for the files already on it; move no files\n' +
             '      --json      the report as JSON on stdout',
     },
     shell: {
