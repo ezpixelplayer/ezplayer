@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ContentDistReport } from '@ezplayer/ezplayer-core';
-import { formatReport, parseArgs, resolveTargetIds } from './distribute.js';
+import { formatReport, parseArgs, resolveTargetIds, runOutlivedRequest } from './distribute.js';
 
 describe('distribute arguments', () => {
     it('collects targets, sequences and flags', () => {
@@ -35,6 +35,29 @@ describe('distribute arguments', () => {
         expect(parseArgs(['--check', '--force'])).toHaveProperty('error');
         expect(parseArgs(['--bogus'])).toHaveProperty('error');
         expect(parseArgs(['--sequence'])).toHaveProperty('error');
+    });
+});
+
+describe('distribute outliving its request', () => {
+    const report = (startedAt: string) => ({ contentDist: { lastReport: { startedAt } } }) as never;
+    const running = (startedAt: string) => ({ contentDist: { run: {}, lastReport: { startedAt } } }) as never;
+
+    it('waits for a run the state still shows, then takes its report', async () => {
+        const states = [running('t0'), running('t0'), report('t1')];
+        expect(await runOutlivedRequest(report('t0'), async () => states.shift()!, 1)).toBe(true);
+        expect(states).toEqual([]);
+    });
+
+    it('calls a request that left no run and no new report refused', async () => {
+        expect(await runOutlivedRequest(report('t0'), async () => report('t0'), 1)).toBe(false);
+    });
+
+    it('gives up when the app cannot be read', async () => {
+        expect(
+            await runOutlivedRequest(report('t0'), async () => {
+                throw new Error('down');
+            }),
+        ).toBe(false);
     });
 });
 

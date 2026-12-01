@@ -776,6 +776,8 @@ export interface KnownController {
     portSettingsOverride?: PortSettingsOwner;
     /** How a card player's schedule is derived (see {@link CardScheduleMode}). */
     cardSchedule?: CardScheduleMode;
+    /** A folder that gets this controller's content instead of the network: its card in a reader. */
+    cardFolder?: string;
     /** Output protocol, e.g. 'E131' / 'DDP'. */
     protocol?: string;
     /**
@@ -1097,15 +1099,25 @@ export interface EzpControllerRecord {
     portSettings?: PortSettingsOwner;
     /** For a Player that runs from its own card: what its schedule is baked from. */
     cardSchedule?: CardScheduleMode;
+    /**
+     * Write this controller's content to this folder, its card in a card
+     * reader, and send nothing to the controller itself. Either/or: the
+     * network path is not used while this is set.
+     */
+    cardFolder?: string;
     notes?: string;
 }
 
 /** A partial edit merged into a record by the `record` command (create if absent). */
-export type EzpControllerRecordPatch = Partial<Omit<EzpControllerRecord, 'name' | 'portSettings' | 'cardSchedule'>> & {
+export type EzpControllerRecordPatch = Partial<
+    Omit<EzpControllerRecord, 'name' | 'portSettings' | 'cardSchedule' | 'cardFolder'>
+> & {
     /** An empty string clears the record's choice, so the layout decides again. */
     portSettings?: PortSettingsOwner | '';
     /** An empty string clears the choice, back to the show's schedule. */
     cardSchedule?: CardScheduleMode | '';
+    /** An empty string clears the folder, so the controller is sent to over the network again. */
+    cardFolder?: string;
 };
 
 /**
@@ -1175,6 +1187,8 @@ export interface ControllerGridRow {
     defaultGamma?: number;
     /** See {@link EzpControllerRecord.cardSchedule}. */
     cardSchedule?: CardScheduleMode;
+    /** See {@link EzpControllerRecord.cardFolder}. */
+    cardFolder?: string;
     /** Live health overlaid from the playback pipeline, joined by address/name. */
     health?: ControllerHealth;
 }

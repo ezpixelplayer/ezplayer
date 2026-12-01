@@ -191,6 +191,22 @@ describe('content distribution targets', () => {
         expect(contentTargetsFor([dev])[0]).toMatchObject({ supported: false, unsupportedReason: 'not responding' });
     });
 
+    it('names a controller written by card after the card, and does not need the box to answer', () => {
+        const dev = device({ ip: '10.0.0.8', driverType: 'HinksPix', unreachable: true });
+        const rec: KnownController = {
+            name: 'Roof',
+            source: 'xlights',
+            address: '10.0.0.8',
+            vendor: 'HinksPix',
+            model: 'PRO V3',
+            role: 'player',
+            cardFolder: 'E:\\',
+        };
+        const [target] = contentTargetsForHosts(contentHostsForShow([rec], { [dev.id]: dev }), [rec]);
+        expect(target.label).toBe('Roof (card at E:\\)');
+        expect(target.unsupportedReason).not.toBe('not responding');
+    });
+
     it('addresses a proxied device through its proxy', () => {
         const dev = device({ ip: '192.168.7.9', driverType: 'FPP', source: { via: 'fpp-proxy', proxy: '10.0.0.5' } });
         // The endpoint keeps the device's own ip; only the base url goes via the proxy.

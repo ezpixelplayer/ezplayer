@@ -356,7 +356,13 @@ export function contentTargetsForHosts(
         // like it. Falling back to the hostname keeps a device with no record
         // recognisable.
         const name = rec?.name ?? dev?.hostname ?? ip;
-        const label = name.toLowerCase() === ip.toLowerCase() ? ip : `${name} (${ip})`;
+        // A controller written by card is named by the card: that is where
+        // its files go, whatever the box is doing.
+        const label = rec?.cardFolder
+            ? `${name} (card at ${rec.cardFolder})`
+            : name.toLowerCase() === ip.toLowerCase()
+              ? ip
+              : `${name} (${ip})`;
 
         // A box that plays from its own card is reached through its driver, not
         // through FPP's file API, and has to have been set up first: the setup
@@ -389,7 +395,9 @@ export function contentTargetsForHosts(
             ...(dev?.firmwareVersion ? { version: dev.firmwareVersion } : {}),
             ...((dev?.model ?? rec?.model) ? { platform: dev?.model ?? rec?.model } : {}),
             ...(host.unsupportedReason ? { supported: false, unsupportedReason: host.unsupportedReason } : {}),
-            ...(dev?.unreachable && !presumed ? { supported: false, unsupportedReason: 'not responding' } : {}),
+            ...(dev?.unreachable && !presumed && !rec?.cardFolder
+                ? { supported: false, unsupportedReason: 'not responding' }
+                : {}),
             ...(cardReason ? { supported: false, unsupportedReason: cardReason } : {}),
         });
     }

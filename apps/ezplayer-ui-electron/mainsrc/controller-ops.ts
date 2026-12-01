@@ -803,7 +803,7 @@ async function runRecord(command: Extract<ControllerCommand, { cmd: 'record' }>)
     const existing = records.find((r) => r.name === name);
     // A patch is a merge, so "clear the override" arrives as an explicit 0
     // (or an empty address, or an empty port-settings choice).
-    const { portSettings, cardSchedule, ...rest } = patch;
+    const { portSettings, cardSchedule, cardFolder, ...rest } = patch;
     const merged: EzpControllerRecord = { ...(existing ?? { name }), ...rest, name };
     if (merged.fpsOverride !== undefined && !(merged.fpsOverride > 0)) delete merged.fpsOverride;
     if (merged.forceLocalIP !== undefined) {
@@ -818,6 +818,11 @@ async function runRecord(command: Extract<ControllerCommand, { cmd: 'record' }>)
     if (cardSchedule !== undefined) {
         if (cardSchedule) merged.cardSchedule = cardSchedule;
         else delete merged.cardSchedule;
+    }
+    if (cardFolder !== undefined) {
+        const folder = cardFolder.trim();
+        if (folder) merged.cardFolder = folder;
+        else delete merged.cardFolder;
     }
 
     const dir = recordsDir(recordsShowFolder);
@@ -1684,6 +1689,9 @@ async function reconcilePlayerModes(
         const rec = recordFor(dev, state.known ?? []);
         const want = rec ? layoutPlayerMode(rec) : undefined;
         if (!rec || !want) continue;
+        // A controller written by card is not touched over the network; its
+        // role is set at the box, and the report says so.
+        if (rec.cardFolder) continue;
         const drift = playerModeDrift(dev.mode, want, dev.driverType);
         // A known, agreeing mode needs nothing; an unread one is worth a write.
         if (dev.mode && !drift) continue;
@@ -1722,11 +1730,14 @@ async function reconcilePlayerModes(
             // controller, and "set to remote" alone does not convey that
             // something was wrong and is now different.
             notes.push(drift ? `${rec.name}: was "${dev.mode}", set to ${want}` : `${rec.name} set to ${want}`);
-            // The mode is read at daemon start, so it takes a restart to hold.
-            const applied = await driver.applyConfig();
-            if (!applied.success) {
-                notes.push(`${rec.name} did not restart: ${applied.message ?? 'unknown error'}`);
-                continue;
+            // FPP reads the mode at daemon start, so there it takes a restart
+            // to hold; a HinksPix is in its new role at once.
+            if (driver.playerModeNeedsRestart) {
+                const applied = await driver.applyConfig();
+                if (!applied.success) {
+                    notes.push(`${rec.name} did not restart: ${applied.message ?? 'unknown error'}`);
+                    continue;
+                }
             }
             state.devices[target.id] = { ...dev, mode: want, modeDrift: undefined, seenAt: nowIso() };
         } catch (e) {
@@ -1899,17 +1910,6 @@ async function runDistribute(
             publish();
         }
 
-        // Each target takes the role its layout record asks for, set the way a
-        // config upload would: a device left in the last show's role would play
-        // the whole show when it should follow, or the reverse. A check run only
-        // reports the disagreement.
-        const modeNotes = await reconcilePlayerModes(targets, checkOnly, cards);
-        if (modeNotes.length) {
-            console.warn('[controller-ops] distribute role notes:', modeNotes);
-            op.label += ` (${modeNotes.join('; ')})`;
-            publish();
-        }
-
         const run = new ContentSyncRun(plan, targets, {
             dryRun: checkOnly,
             force: !!command.force,
@@ -1931,6 +1931,20 @@ async function runDistribute(
 
         const report = await run.run();
         lastContentRunMs = Date.now();
+
+        // Each target takes the role its layout record asks for, set the way a
+        // config upload would: a device left in the last show's role would play
+        // the whole show when it should follow, or the reverse. A check run only
+        // reports the disagreement. The role goes after the content, as xLights
+        // sends it: a HinksPix made MASTER starts playing its card at once, and
+        // its one command socket stays busy after the role byte, which the
+        // file transfer would then wait on.
+        const modeNotes = await reconcilePlayerModes(targets, checkOnly, cards);
+        if (modeNotes.length) {
+            console.warn('[controller-ops] distribute role notes:', modeNotes);
+            op.label += ` (${modeNotes.join('; ')})`;
+            publish();
+        }
 
         // The queue names songs still waiting to be delivered, so anything
         // this run delivered to every target has stopped waiting -- however

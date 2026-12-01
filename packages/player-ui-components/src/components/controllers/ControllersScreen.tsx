@@ -1775,6 +1775,8 @@ const RecordDialog: React.FC<{
     cardPlayer?: boolean;
     /** The record's choice of what that card plays by, if any. */
     initialCardSchedule?: CardScheduleMode;
+    /** The folder the record's card is written in, if it is written in a reader. */
+    initialCardFolder?: string;
     onClose: () => void;
     onSubmit: (name: string, patch: EzpControllerRecordPatch) => void;
 }> = ({
@@ -1796,6 +1798,7 @@ const RecordDialog: React.FC<{
     hostAddresses,
     cardPlayer,
     initialCardSchedule,
+    initialCardFolder,
     onClose,
     onSubmit,
 }) => {
@@ -1814,6 +1817,8 @@ const RecordDialog: React.FC<{
     const [portSettings, setPortSettings] = useState<PortSettingsOwner | ''>(initialPortSettings ?? '');
     // '' is the show's schedule, which is also what an unset record gets.
     const [cardSchedule, setCardSchedule] = useState<CardScheduleMode | ''>(initialCardSchedule ?? '');
+    const [cardFolder, setCardFolder] = useState(initialCardFolder ?? '');
+    const canBrowse = typeof window !== 'undefined' && typeof window.electronAPI?.selectDirectory === 'function';
     const nameLocked = mode === 'edit';
     const fpsNum = fps.trim() === '' ? undefined : Number(fps);
     const fpsValid = fpsNum === undefined || (Number.isFinite(fpsNum) && fpsNum > 0 && fpsNum <= 1000);
@@ -1829,7 +1834,10 @@ const RecordDialog: React.FC<{
         patch.fpsOverride = fpsNum ?? 0;
         patch.forceLocalIP = sendFrom.trim();
         patch.portSettings = portSettings;
-        if (cardPlayer) patch.cardSchedule = cardSchedule;
+        if (cardPlayer) {
+            patch.cardSchedule = cardSchedule;
+            patch.cardFolder = cardFolder.trim();
+        }
         patch.active = role === '' ? undefined : role;
         patch.presumeUp = presumeUp;
         onSubmit(name.trim(), patch);
@@ -1885,6 +1893,34 @@ const RecordDialog: React.FC<{
                             <option value="">The show’s schedule, as a week of windows on the card</option>
                             <option value="always">Every sequence in the show, all day, every day</option>
                         </TextField>
+                    )}
+                    {cardPlayer && (
+                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
+                            <TextField
+                                label="Card folder"
+                                value={cardFolder}
+                                onChange={(e) => setCardFolder(e.target.value)}
+                                fullWidth
+                                size="small"
+                                InputLabelProps={{ shrink: true }}
+                                placeholder={canBrowse ? 'Browse, or type a path' : 'A path on the player computer'}
+                                helperText="Write this controller's content to its card in a card reader instead of over the network. Leave empty to send over the network."
+                            />
+                            {canBrowse && (
+                                <Button
+                                    variant="outlined"
+                                    sx={{ mt: 0.25, whiteSpace: 'nowrap' }}
+                                    onClick={async () => {
+                                        const picked = await window.electronAPI!.selectDirectory({
+                                            title: "Pick the card's folder",
+                                        });
+                                        if (picked?.[0]) setCardFolder(picked[0]);
+                                    }}
+                                >
+                                    Browse
+                                </Button>
+                            )}
+                        </Box>
                     )}
                     <FormControlLabel
                         control={<Checkbox checked={presumeUp} onChange={(e) => setPresumeUp(e.target.checked)} />}
@@ -2048,6 +2084,7 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
         xlightsFullControl?: boolean;
         cardPlayer?: boolean;
         cardSchedule?: CardScheduleMode;
+        cardFolder?: string;
     } | null>(null);
 
     const policyFor = (cidr: string) => (networkPolicies ?? []).find((p) => p.cidr === cidr);
@@ -2355,6 +2392,7 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
             xlightsFullControl: row.fullxLightsControl,
             cardPlayer: isCardPlayer(row),
             cardSchedule: row.cardSchedule,
+            cardFolder: row.cardFolder,
         });
     const openPromote = (row: ControllerGridRow) =>
         setDialog({ mode: 'promote', name: row.device?.hostname ?? '', address: row.device?.ip ?? '' });
@@ -2784,6 +2822,7 @@ export const ControllersScreen: React.FC<ControllersScreenProps> = ({ title, sta
                     hostAddresses={hostAddresses}
                     cardPlayer={dialog.cardPlayer}
                     initialCardSchedule={dialog.cardSchedule}
+                    initialCardFolder={dialog.cardFolder}
                     onClose={() => setDialog(null)}
                     onSubmit={submitDialog}
                 />

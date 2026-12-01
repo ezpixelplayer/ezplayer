@@ -82,6 +82,9 @@ EZPlayer can pin a controller to one of the computer's network interfaces (**For
 ### What the card plays by
 For a HinksPix marked as a **Player**, **Edit record** chooses what the card's schedule is made from: the show's schedule, baked down to a week of windows (the default), or every sequence in the show, all day, every day.  See [Playing by schedule from a card](contentdistribution.md#playing-by-schedule-from-a-card).
 
+### Card folder
+For a HinksPix marked as a **Player**, **Edit record** can name a folder, the controller's card in a card reader, that gets its content instead of the network.  See [Writing the card in a card reader](contentdistribution.md#writing-the-card-in-a-card-reader).
+
 ### Port settings
 A model in xLights may leave a port's brightness, gamma, color order and similar settings unset.  Whether EZPlayer manages those is decided by the [Manage port settings](../../settings/player.md#controllers) player setting and, when that is per controller, by xLights' **Full xLights Control** for the controller or by **Edit record**.  When they are managed, **Reconfigure** sets them to the controller's defaults, and every setting is compared with the controller.  Otherwise they are left as they are on the controller, and only the settings the layout sets are compared; a record that leaves the settings to the controller turns the comparison off.  The controller's details say which applies.
 

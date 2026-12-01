@@ -70,6 +70,7 @@ export function applyOverrides(xlights: KnownController[], records: EzpControlle
             forceLocalIPOverride: r.forceLocalIP,
             portSettingsOverride: r.portSettings,
             cardSchedule: r.cardSchedule,
+            cardFolder: r.cardFolder,
             source: 'both',
         });
     }
@@ -94,6 +95,7 @@ export function applyOverrides(xlights: KnownController[], records: EzpControlle
             forceLocalIPOverride: r.forceLocalIP,
             portSettingsOverride: r.portSettings,
             cardSchedule: r.cardSchedule,
+            cardFolder: r.cardFolder,
             source: 'ezp',
         });
     }
@@ -166,6 +168,7 @@ export function reconcileControllers(known: KnownController[], devices: Discover
             defaultBrightness: k.defaultBrightness,
             defaultGamma: k.defaultGamma,
             cardSchedule: k.cardSchedule,
+            cardFolder: k.cardFolder,
         });
     }
 

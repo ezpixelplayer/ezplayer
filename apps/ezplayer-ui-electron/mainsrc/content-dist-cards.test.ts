@@ -25,6 +25,7 @@ import {
     hseqLayoutFor,
     resolveCardMedia,
     resolveCardSequence,
+    setUpCardTarget,
     writeHseqFromFseq,
     type CardEncodeContext,
     type CardTargetSetup,
@@ -315,6 +316,48 @@ describe('a HinksPix’ own channel order', () => {
     it('has nothing to say about a record with no models', () => {
         expect(hseqLayoutFor({ name: 'x', source: 'xlights' })).toBeUndefined();
         expect(hseqLayoutFor(undefined)).toBeUndefined();
+    });
+
+    it('writes a record with a card folder to that folder, asking nothing of the box', async () => {
+        const folder = await fsp.mkdtemp(path.join(os.tmpdir(), 'ezp-card-target-'));
+        try {
+            const r = await setUpCardTarget({
+                id: 'x',
+                ip: '192.168.1.57',
+                driverType: 'HinksPix',
+                record: { ...record, role: 'player', cardFolder: folder },
+            });
+            expect(r.unsupportedReason).toBeUndefined();
+            expect(r.setup?.driver).toBeUndefined();
+            expect(r.setup?.profile.sequenceFormat).toBe('hseq');
+            expect(r.setup?.arm).toBe('standalone');
+            expect(r.setup?.adapter.transport).toBe(`HinksPix card at ${folder}`);
+            expect(r.setup?.hseq?.master).toHaveLength(4);
+        } finally {
+            await fsp.rm(folder, { recursive: true, force: true });
+        }
+    });
+
+    it('fails the controller when its card is not in the reader', async () => {
+        const gone = path.join(os.tmpdir(), `ezp-no-such-card-${process.pid}`);
+        const r = await setUpCardTarget({
+            id: 'x',
+            ip: '192.168.1.57',
+            driverType: 'HinksPix',
+            record: { ...record, role: 'player', cardFolder: gone },
+        });
+        expect(r.setup).toBeUndefined();
+        expect(r.unsupportedReason).toBe(`card not present at ${gone}`);
+    });
+
+    it('writes no other family by card', async () => {
+        const r = await setUpCardTarget({
+            id: 'x',
+            ip: '192.168.1.60',
+            driverType: 'Falcon',
+            record: { ...record, role: 'player', cardFolder: os.tmpdir() },
+        });
+        expect(r.unsupportedReason).toContain('only written for a HinksPix');
     });
 
     it('builds an HSEQ whose frames are in that order, not the show’s', async () => {

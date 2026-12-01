@@ -4,7 +4,12 @@
  * which owns the show, the controller records and the report.
  */
 
-import type { ContentDistReport, ContentDistTargetReport, ContentItemAction } from '@ezplayer/ezplayer-core';
+import type {
+    ContentDistReport,
+    ContentDistTargetReport,
+    ContentItemAction,
+    ControllerOpsState,
+} from '@ezplayer/ezplayer-core';
 import { contentTargetFailed } from '@ezplayer/ezplayer-core';
 import { getOpsState, isIpv4, postCommand, resolveHost, unreachableHint } from '../ezp-client.js';
 
@@ -149,6 +154,30 @@ export function formatReport(r: ContentDistReport): string {
     return lines.join('\n');
 }
 
+/**
+ * Whether a distribution started for a request that failed: true once a run
+ * seen in the state has ended, or a new report has appeared; false when the
+ * state shows neither, which is a request that was refused.
+ */
+export async function runOutlivedRequest(
+    before: ControllerOpsState,
+    getState: () => Promise<ControllerOpsState>,
+    pollMs = 2000,
+): Promise<boolean> {
+    for (;;) {
+        let state: ControllerOpsState;
+        try {
+            state = await getState();
+        } catch {
+            return false;
+        }
+        if (!state.contentDist?.run) {
+            return state.contentDist?.lastReport?.startedAt !== before.contentDist?.lastReport?.startedAt;
+        }
+        await new Promise((r) => setTimeout(r, pollMs));
+    }
+}
+
 export async function run(args: string[]): Promise<number> {
     const parsed = parseArgs(args);
     if ('error' in parsed) {
@@ -205,8 +234,12 @@ export async function run(args: string[]): Promise<number> {
             { timeoutMs: 0 },
         );
     } catch (e) {
-        console.error(`distribute: ${(e as Error).message}`);
-        return 1;
+        // The app's HTTP server drops a request after a few minutes while the
+        // run goes on, so a lost connection is waited out in the state.
+        if (!(await runOutlivedRequest(before, () => getOpsState(host)))) {
+            console.error(`distribute: ${(e as Error).message}`);
+            return 1;
+        }
     }
 
     let report: ContentDistReport | undefined;

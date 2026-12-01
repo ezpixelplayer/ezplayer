@@ -44,9 +44,11 @@ import {
     HINKS_AU_BYTES_PER_SECOND,
     HINKS_AU_CHANNELS,
     HINKS_AU_SAMPLE_RATE,
+    HINKSPIX_CARD_FORMAT,
     HSEQ_HEADER_BYTES,
     HseqWriter,
     blobFromFile,
+    cardFolderDevice,
     controllerTargetAdapter,
     hinksFileName,
     hseqGatherRanges,
@@ -84,9 +86,10 @@ export interface CardTargetSetup {
     /**
      * The connected driver, kept for the rest of the run: the transfer, the
      * playlist and the player role are three writes to one device, and a fresh
-     * probe for each costs a second the operator watches.
+     * probe for each costs a second the operator watches. Absent for a card
+     * written in a reader, which has no device to connect to.
      */
-    driver: BaseController;
+    driver?: BaseController;
     arm: ControllerContentArm;
     /** Channels this box drives, for the cut it gets. */
     ranges?: FseqRange[];
@@ -139,6 +142,7 @@ export interface CardSetupResult {
  * reason, which the run reports against that device rather than dropping it.
  */
 export async function setUpCardTarget(input: CardSetupInput): Promise<CardSetupResult> {
+    if (input.record?.cardFolder) return setUpCardFolderTarget(input, input.record.cardFolder);
     let probe;
     try {
         probe = await probeController(input.ip, input.proxy, {
@@ -184,6 +188,48 @@ export async function setUpCardTarget(input: CardSetupInput): Promise<CardSetupR
             ...(input.ranges ? { ranges: input.ranges } : {}),
             ...(input.rangeSource ? { rangeSource: input.rangeSource } : {}),
             ...(hseq ? { hseq } : {}),
+        },
+    };
+}
+
+/**
+ * A controller whose card is in a card reader: its files go to the folder and
+ * nothing is asked of the box, so the family comes from the record, and the
+ * folder has to be there before anything is built for it.
+ */
+async function setUpCardFolderTarget(input: CardSetupInput, folder: string): Promise<CardSetupResult> {
+    const driverType = input.driverType ?? input.device?.driverType;
+    if (driverType !== 'HinksPix') {
+        return {
+            unsupportedReason: `a card folder is only written for a HinksPix, and this is ${driverType ?? 'another family'}`,
+        };
+    }
+    const device = cardFolderDevice(HINKSPIX_CARD_FORMAT, folder);
+    const missing = await device.absent();
+    if (missing) return { unsupportedReason: missing };
+    const hseq = hseqLayoutFor(input.record);
+    if (!hseq) {
+        return {
+            unsupportedReason:
+                'no port layout for this controller in the show, and a HinksPix sequence is built from its ports',
+        };
+    }
+    const arm = armForRecord(input.record, input.device);
+    return {
+        setup: {
+            id: input.id,
+            ip: input.ip,
+            profile: HINKSPIX_CARD_FORMAT.contentProfile,
+            arm,
+            adapter: controllerTargetAdapter(device, {
+                arm,
+                setMode: false,
+                transport: `${device.driverName} at ${folder}`,
+                ...(arm === 'standalone' && input.schedule ? { standaloneSchedule: input.schedule } : {}),
+            }),
+            ...(input.ranges ? { ranges: input.ranges } : {}),
+            ...(input.rangeSource ? { rangeSource: input.rangeSource } : {}),
+            hseq,
         },
     };
 }

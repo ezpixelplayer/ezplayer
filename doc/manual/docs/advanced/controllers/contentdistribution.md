@@ -39,6 +39,10 @@ The card knows weekdays, not dates, and runs on its own clock, which is set when
 
 **Distribute content** writes the schedule along with the files.  **Send schedule** in the controller's menu writes only the playlists and schedule, for the files already on the card.
 
+### Writing the card in a card reader
+
+Sending files to a HinksPix over the network is slow, and a controller may not be on the network at all.  Instead, take its card out, put it in a card reader on the player computer, and give the controller's record a **Card folder** (**Edit record**) naming the card's drive.  From then on **Distribute content** and **Send schedule** write that controller's sequences, audio, playlists and schedule to the folder, and nothing is sent to the controller itself, which can be switched off.  The run fails for that controller when the folder is not there.  When it is done, put the card back, and set the controller's clock and MASTER mode on its own web page if they are not already.  Clear the folder to send over the network again.
+
 ### Audio on a device playing by itself
 
 A device playing from its own card plays its own audio, which means it needs an audio output of its own.
