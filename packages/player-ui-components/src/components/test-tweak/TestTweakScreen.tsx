@@ -82,7 +82,9 @@ export const TestTweakScreen: React.FC<TestTweakScreenProps> = ({ title, statusA
     const rewired = useMemo(() => new Set(snapshot?.rewired ?? []), [snapshot?.rewired]);
     const active = snapshot?.status.active;
     const activeNames = snapshot?.status.activeModels ?? [];
-    const single = selectedModels.size === 1 && !selectedSubModels.size ? [...selectedModels][0] : null;
+    // The preview paints the ticked models; one model gets the solid color and its wiring,
+    // several get a faint tint so each can still be told apart from what is lit.
+    const several = selectedModels.size > 1 || selectedSubModels.size > 0;
 
     // What a test runs on follows the list in view: the chosen group, or the ticked models.
     const group = selectedGroup ? doc.groups.find((g) => g.id === selectedGroup) : undefined;
@@ -213,10 +215,10 @@ export const TestTweakScreen: React.FC<TestTweakScreenProps> = ({ title, statusA
                         mode="embedded"
                         allowExpand
                         selectableModels
-                        selectedModelName={single}
+                        selectedModelNames={selectedModels}
                         onSelectedModelChange={pickInLayout}
                         // A selected model is painted over and has its wiring drawn; while a test runs, let the test show.
-                        selectionStrength={active ? 0.25 : 1}
+                        selectionStrength={active ? 0.25 : several ? 0.4 : 1}
                         // The pattern here is the real one, on the lights.
                         hideRainbowToggle
                         showList

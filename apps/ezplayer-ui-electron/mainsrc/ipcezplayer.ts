@@ -97,6 +97,8 @@ import { FSEQReaderAsync } from '@ezplayer/epp';
 
 import {
     CLOUD_API_ENDPOINTS,
+    cascadePlaylistDeletes,
+    cascadeSequenceDeletes,
     mergePlaylists,
     mergeSchedule,
     mergeSequences,
@@ -538,6 +540,28 @@ function withShowData<T>(fn: () => Promise<T>): Promise<T> {
     return next;
 }
 
+/** Store and announce playlists changed by a delete elsewhere. Runs inside the show-data chain. */
+async function storeCascadedPlaylists(changed: PlaylistRecord[]): Promise<void> {
+    if (!changed.length) return;
+    curPlaylists = mergePlaylists(changed, curPlaylists);
+    const showFolder = getCurrentShowFolder();
+    if (showFolder) await savePlaylistsAPI(showFolder, curPlaylists);
+    const filtered = curPlaylists.filter((r) => r.deleted !== true);
+    safeSend(updateWindow, 'update:playlist', filtered);
+    broadcastToWebSocket('playlists', filtered);
+}
+
+/** Store and announce schedules changed by a delete elsewhere. Runs inside the show-data chain. */
+async function storeCascadedSchedules(changed: ScheduledPlaylist[]): Promise<void> {
+    if (!changed.length) return;
+    curSchedule = mergeSchedule(changed, curSchedule);
+    const showFolder = getCurrentShowFolder();
+    if (showFolder) await saveScheduleAPI(showFolder, curSchedule);
+    const filtered = curSchedule.filter((r) => r.deleted !== true);
+    safeSend(updateWindow, 'update:schedule', filtered);
+    broadcastToWebSocket('schedule', filtered);
+}
+
 // Exported handler functions that can be called from both IPC and REST endpoints
 export function updatePlaylistsHandler(recs: PlaylistRecord[]): Promise<PlaylistRecord[]> {
     return withShowData(async () => {
@@ -553,6 +577,9 @@ export function updatePlaylistsHandler(recs: PlaylistRecord[]): Promise<Playlist
         const filtered = updList.filter((r) => r.deleted !== true);
         safeSend(updateWindow, 'update:playlist', filtered);
         broadcastToWebSocket('playlists', filtered);
+        // A deleted playlist takes its schedules with it, whoever deleted it.
+        const gone = new Set(uppl.filter((r) => r.deleted).map((r) => r.id));
+        await storeCascadedSchedules(cascadePlaylistDeletes(gone, curSchedule));
         scheduleUpdated();
         return filtered;
     });
@@ -673,6 +700,11 @@ async function commitSequenceUpdatesInner(uppl: SequenceRecord[]): Promise<Seque
     const filtered = updList.filter((r) => r.deleted !== true);
     safeSend(updateWindow, 'update:sequences', filtered);
     broadcastToWebSocket('sequences', filtered);
+    // A deleted song leaves every playlist and schedule that named it, whoever deleted it.
+    const gone = new Set(uppl.filter((r) => r.deleted).map((r) => r.id));
+    const cascade = cascadeSequenceDeletes(gone, curPlaylists, curSchedule);
+    await storeCascadedPlaylists(cascade.playlists);
+    await storeCascadedSchedules(cascade.schedules);
     scheduleUpdated();
     updateCloudWorkerSequences(curSequences);
     if (newlyRendered.length) queueContentForDistribution(newlyRendered);

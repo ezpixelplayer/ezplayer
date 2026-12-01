@@ -244,12 +244,25 @@ class OutputLoop {
         return n;
     }
 
+    /** Per address: when a send error was last logged and how many went unlogged since. */
+    private sendErrorLog = new Map<string, { at: number; unlogged: number }>();
+    private static readonly SEND_ERROR_LOG_GAP_MS = 10_000;
+
     private reportPrevBatch() {
         if (!this.prevBatch) return;
         for (const s of this.prevBatch) {
             if (s.err) {
                 this.stats.inc(this.cSendErrors);
-                log('warn', `Send error for ${s.sender.address}: ${s.err.message}`);
+                // A dead link errors every frame; the log gets one line per address every few seconds.
+                const now = Date.now();
+                const prior = this.sendErrorLog.get(s.sender.address);
+                if (prior && now - prior.at < OutputLoop.SEND_ERROR_LOG_GAP_MS) {
+                    prior.unlogged++;
+                    continue;
+                }
+                const more = prior?.unlogged ? ` (${prior.unlogged} more since the last line)` : '';
+                this.sendErrorLog.set(s.sender.address, { at: now, unlogged: 0 });
+                log('warn', `Send error for ${s.sender.address}: ${s.err.message}${more}`);
             }
         }
         this.prevBatch = undefined;

@@ -56,6 +56,7 @@ import {
     refreshInterfaces,
     hasRunningControllerOps,
     cancelQueuedAutomaticReads,
+    watchInterfaces,
 } from './controller-ops.js';
 import { dispatchUpdateCommand, setAutoUpdateOpsBroadcaster, publishAutoUpdateOps } from './ipcautoupdate.js';
 import { dispatchAppSettingsCommand, setAppSettingsBroadcaster } from './appSettings.js';
@@ -272,6 +273,7 @@ export async function setUpServerWorker(config: ServerWorkerConfig): Promise<voi
         safeSend(getMainWindowRef?.(), 'update:controllerops', s);
     });
     refreshInterfaces();
+    watchInterfaces();
 
     // Software-update ops state goes to LAN/cloud WS clients the same way.
     // (The Electron push channel is handled inside ipcautoupdate itself.)

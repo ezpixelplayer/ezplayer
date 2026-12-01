@@ -823,6 +823,9 @@ export interface ViewerControlState {
      *  backend allowed; scheduled playlists pass over such a song too, with the
      *  spacing capped per playlist (`RepeatGuard`). 0 / absent = off. */
     minSongsBetweenRepeats?: number;
+    /** What counts as the same song for that spacing: the one sequence, any
+     *  take on the title by the artist (absent = this), or any take on the title. */
+    repeatMatch?: 'exact' | 'title-artist' | 'title';
     /** Optional in the type because legacy persisted shapes can lack it.
      *  Always treat absence as empty. `normalizePlaybackSettings` and helpers
      *  in `SettingsScheduleUtils.ts` default to `[]`. */
