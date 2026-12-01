@@ -164,7 +164,7 @@ export const ContentSyncSettings: React.FC = () => {
         const report = contentDist?.lastReport;
         if (askedFrom.current === null || !report || report.finishedAt === askedFrom.current) return;
         askedFrom.current = null;
-        if (report.note) setDetailsOpen(true);
+        if (report.note || report.targets.some((t) => t.note)) setDetailsOpen(true);
     }, [contentDist?.lastReport]);
 
     return (

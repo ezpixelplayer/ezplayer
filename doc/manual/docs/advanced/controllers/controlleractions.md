@@ -18,6 +18,7 @@ The controller actions available depend on the driver for the selected item, but
 - **Send output universes**: Offered on the FPP players instead of **Reconfigure**.  It rewrites the player's send list (which controller is sent which channels).
 - **Send content**: Sends this show's sequences and audio to the controller / player; see [Content Distribution](contentdistribution.md).
 - **Check content**: Reads the device's own file list and reports what a send would transfer, without transferring anything.
+- **Send schedule**: For a HinksPix Player, writes the playlists and weekly schedule the card plays from, for the files already on it; see [Playing by schedule from a card](contentdistribution.md#playing-by-schedule-from-a-card).
 - **Enable**/**Disable**: Enable/Disable the controller from use by EZPlayer.
 
 The actions also provide options for EZPlayer recordkeeping:

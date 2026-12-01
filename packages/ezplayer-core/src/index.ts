@@ -178,6 +178,7 @@ export type {
     PortSettingsManagement,
     PortSettingsOwner,
     PortSettingsCheck,
+    CardScheduleMode,
     ControllerHealth,
     ControllerSerialPortIntent,
     ControllerSerialModelIntent,
@@ -293,6 +294,15 @@ export { mergePlaylists, mergeSchedule, mergeSequences } from './util/Mergers';
 export { inputAccepts, inputShapeOf } from './util/appInputs';
 
 export { isSequencePlayable } from './util/seqFilter';
+
+export { bakeCardSchedule } from './util/cardSchedule';
+export type {
+    CardSchedule,
+    CardScheduleInput,
+    CardScheduleItem,
+    CardSchedulePlaylist,
+    CardScheduleWindow,
+} from './util/cardSchedule';
 
 export { activeRequestFor, isPlaybackActive } from './util/playerStatus';
 

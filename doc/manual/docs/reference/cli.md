@@ -353,7 +353,7 @@ plays and keeps the report; see
 is sent and why a file is re-sent.
 
 ```bash
-EZPlayer controller distribute [<name-or-ip> ...] [--check | --force] [--sequence <file.fseq>]... [--host <host[:port]>] [--json]
+EZPlayer controller distribute [<name-or-ip> ...] [--check | --force] [--sequence <file.fseq>]... [--schedule-only] [--host <host[:port]>] [--json]
 ```
 
 | Option                    | Description                                                                    |
@@ -362,6 +362,7 @@ EZPlayer controller distribute [<name-or-ip> ...] [--check | --force] [--sequenc
 | `--check`                 | Report what a send would transfer, without transferring anything (**Check what's needed**). |
 | `--force`                 | Send every file, whether or not the device already holds it (**Send everything again**). |
 | `--sequence <file.fseq>`  | Only this sequence file, by its name in the show folder; repeat for several.  Default: the whole show. |
+| `--schedule-only`         | Write the playlists and weekly schedule a card player (HinksPix) runs from, for the files already on it; move no files (**Send schedule**). |
 | `--json`                  | The report as JSON on stdout (the `ContentDistReport` in the app's state).     |
 
 The command waits for the run to end, then prints the report: one block per

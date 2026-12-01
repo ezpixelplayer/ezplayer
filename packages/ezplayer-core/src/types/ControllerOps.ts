@@ -242,6 +242,11 @@ export type ControllerCommand =
            * card, which no check a firmware supports can tell apart.
            */
           force?: boolean;
+          /**
+           * Write only the playlists and schedule a card player runs from, for
+           * the files a distribution already put there; nothing is transferred.
+           */
+          scheduleOnly?: boolean;
       }
     | {
           /** Create/update/soft-delete/associate/promote a persisted controller
@@ -328,6 +333,8 @@ export interface ContentDistItem {
     bytes: number;
     ms: number;
     method?: ContentUploadMethod;
+    /** What was done differently from what was asked, in the device's terms. */
+    warnings?: string[];
 }
 
 export interface ContentDistTargetReport {
@@ -376,6 +383,8 @@ export interface ContentDistReport {
     finishedAt: string;
     /** A check: nothing was sent, and every item reads `planned`. */
     checkOnly: boolean;
+    /** Only the card players' playlists and schedule were written. */
+    scheduleOnly?: boolean;
     cancelled: boolean;
     /** Why the run happened, for the Show Status card's one-line summary. */
     trigger: ContentDistTrigger;
@@ -419,6 +428,7 @@ export interface ContentDistRun {
     opId: string;
     startedAt: string;
     checkOnly: boolean;
+    scheduleOnly?: boolean;
     trigger: ContentDistTrigger;
     /** 0..1 over the whole run; never goes backwards. */
     fraction: number;
@@ -764,6 +774,10 @@ export interface KnownController {
     /** Our record's answer to the same question, when set; wins over
      *  `fullxLightsControl`. */
     portSettingsOverride?: PortSettingsOwner;
+    /** How a card player's schedule is derived (see {@link CardScheduleMode}). */
+    cardSchedule?: CardScheduleMode;
+    /** A folder that gets this controller's content instead of the network: its card in a reader. */
+    cardFolder?: string;
     /** Output protocol, e.g. 'E131' / 'DDP'. */
     protocol?: string;
     /**
@@ -852,6 +866,13 @@ export type PortSettingsManagement = 'controller' | 'all' | 'none';
  *                  are not reported
  */
 export type PortSettingsOwner = 'managed' | 'controller';
+
+/**
+ * What a controller that plays the show from its own card is given to play by:
+ * the show's schedule baked down to what the card can follow, or every
+ * sequence in the show, all day, every day. Absent means `show`.
+ */
+export type CardScheduleMode = 'show' | 'always';
 
 /** Whether a reconfigure stamps the defaults on a controller's unset
  *  per-port settings: the player setting when it is `all` or `none`, else the
@@ -1076,13 +1097,27 @@ export interface EzpControllerRecord {
     /** Who owns the per-port settings a model leaves unset (supersedes xLights'
      *  Full xLights Control). */
     portSettings?: PortSettingsOwner;
+    /** For a Player that runs from its own card: what its schedule is baked from. */
+    cardSchedule?: CardScheduleMode;
+    /**
+     * Write this controller's content to this folder, its card in a card
+     * reader, and send nothing to the controller itself. Either/or: the
+     * network path is not used while this is set.
+     */
+    cardFolder?: string;
     notes?: string;
 }
 
 /** A partial edit merged into a record by the `record` command (create if absent). */
-export type EzpControllerRecordPatch = Partial<Omit<EzpControllerRecord, 'name' | 'portSettings'>> & {
+export type EzpControllerRecordPatch = Partial<
+    Omit<EzpControllerRecord, 'name' | 'portSettings' | 'cardSchedule' | 'cardFolder'>
+> & {
     /** An empty string clears the record's choice, so the layout decides again. */
     portSettings?: PortSettingsOwner | '';
+    /** An empty string clears the choice, back to the show's schedule. */
+    cardSchedule?: CardScheduleMode | '';
+    /** An empty string clears the folder, so the controller is sent to over the network again. */
+    cardFolder?: string;
 };
 
 /**
@@ -1150,6 +1185,10 @@ export interface ControllerGridRow {
     portSettingsOverride?: PortSettingsOwner;
     defaultBrightness?: number;
     defaultGamma?: number;
+    /** See {@link EzpControllerRecord.cardSchedule}. */
+    cardSchedule?: CardScheduleMode;
+    /** See {@link EzpControllerRecord.cardFolder}. */
+    cardFolder?: string;
     /** Live health overlaid from the playback pipeline, joined by address/name. */
     health?: ControllerHealth;
 }
