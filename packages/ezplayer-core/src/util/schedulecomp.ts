@@ -585,15 +585,35 @@ export class RepeatGuard {
     static readonly HISTORY_CAP = 100;
     /** Other songs that must start before a repeat; 0 = off. */
     spacing = 0;
-    /** The song a sequence counts as (see `RepeatMatch`); the id itself until the run state sets it. */
-    keyOf: (seqId: string) => string = (seqId) => seqId;
+    /** The song a sequence counts as (see `RepeatMatch`); the id itself until `setKeyOf`. Keys are
+     *  remembered per sequence, since the same few hundred are asked for on every read-ahead. */
+    keyOf = (seqId: string): string => {
+        let key = this.keys.get(seqId);
+        if (key === undefined) {
+            key = this.keyFn(seqId);
+            this.keys.set(seqId, key);
+        }
+        return key;
+    };
+    private keyFn: (seqId: string) => string = (seqId) => seqId;
+    private keys = new Map<string, string>();
+    /** Changes with the key function; a count made under an older epoch is stale. */
+    keyEpoch = 0;
+
+    setKeyOf(fn: (seqId: string) => string) {
+        this.keyFn = fn;
+        this.keys = new Map();
+        this.keyEpoch++;
+    }
     /** Most recent first. `scheduled`: started by a scheduled item rather than a request. */
     recent: { seqId: string; key: string; scheduled: boolean }[] = [];
 
     clone(): RepeatGuard {
         const g = new RepeatGuard();
         g.spacing = this.spacing;
-        g.keyOf = this.keyOf;
+        g.keyFn = this.keyFn;
+        g.keys = this.keys;
+        g.keyEpoch = this.keyEpoch;
         g.recent = [...this.recent];
         return g;
     }
@@ -756,7 +776,7 @@ class PlaybackStateEntry {
         const g = this.repeatGuard;
         if (!g || g.spacing <= 0 || c.item.itemType !== 'Scheduled' || this.suspendTime !== undefined) return false;
         const id = this.seqIdAt(c);
-        return !!id && g.playlistShouldSkip(id, c.item.distinctMainCount(g.keyOf));
+        return !!id && g.playlistShouldSkip(id, c.item.distinctMainCount(g));
     }
 
     nextItem(depth: number, c: PlaybackCursor, ctime: number, loop: boolean, log?: PlaybackLogDetail[]) {
@@ -1239,10 +1259,14 @@ class PlaybackItem implements SchedulerHeapItem {
     mainSectionDurs: number[] = [];
     mainSectionLoop: boolean = false;
 
-    /** Distinct songs in the main section, as the repeat guard counts them. */
-    distinctMainCount(keyOf: (seqId: string) => string = (id) => id): number {
-        return new Set(this.mainSection.map((s) => keyOf(s.id))).size;
+    /** Distinct songs in the main section, as the repeat guard counts them; kept until the guard's keys change. */
+    distinctMainCount(guard: { keyOf: (seqId: string) => string; keyEpoch: number }): number {
+        if (this.distinctMain?.epoch === guard.keyEpoch) return this.distinctMain.count;
+        const count = new Set(this.mainSection.map((s) => guard.keyOf(s.id))).size;
+        this.distinctMain = { epoch: guard.keyEpoch, count };
+        return count;
     }
+    private distinctMain?: { epoch: number; count: number };
 }
 
 /**
@@ -1396,8 +1420,19 @@ export class PlayerRunState {
 
     /** Recent starts; carry it over when replacing the run state. */
     repeatGuard: RepeatGuard = new RepeatGuard();
+    private matchSetting: RepeatMatch = DEFAULT_REPEAT_MATCH;
     /** What counts as the same song for the repeat guard. */
-    repeatMatch: RepeatMatch = DEFAULT_REPEAT_MATCH;
+    get repeatMatch(): RepeatMatch {
+        return this.matchSetting;
+    }
+    set repeatMatch(m: RepeatMatch) {
+        if (m === this.matchSetting) return;
+        this.matchSetting = m;
+        this.installRepeatKey();
+    }
+    private installRepeatKey() {
+        this.repeatGuard.setKeyOf((seqId) => repeatKeyFor(this.sequencesById.get(seqId), this.matchSetting) ?? seqId);
+    }
 
     constructor(currentTime: number) {
         this.currentTime = currentTime;
@@ -1465,7 +1500,7 @@ export class PlayerRunState {
             return { ...s };
         });
         this.sequencesById = seqsToMap(this.sequences, errs);
-        this.repeatGuard.keyOf = (seqId) => repeatKeyFor(this.sequencesById.get(seqId), this.repeatMatch) ?? seqId;
+        this.installRepeatKey();
         this.playlists = playlists
             .filter((p) => p.deleted !== true)
             .map((p) => {
