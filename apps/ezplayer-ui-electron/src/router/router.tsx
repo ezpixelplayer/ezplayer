@@ -6,6 +6,8 @@ import { SuspenseLoader } from '@ezplayer/shared-ui-components';
 import {
     AppsSettings,
     APPS_SETTINGS_SECTION_KEY,
+    DecorateTreeSettings,
+    DECORATE_TREE_SETTINGS_SECTION_KEY,
     AudioSettings,
     BrightnessSettings,
     CloudPage,
@@ -57,6 +59,7 @@ import RouterIcon from '@mui/icons-material/Router';
 import ScienceIcon from '@mui/icons-material/Science';
 import FolderIcon from '@mui/icons-material/Folder';
 import AppsIcon from '@mui/icons-material/Apps';
+import ParkIcon from '@mui/icons-material/Park';
 import ContrastIcon from '@mui/icons-material/Contrast';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import LibraryMusicIcon from '@mui/icons-material/LibraryMusic';
@@ -175,6 +178,13 @@ const ElectronSettingsPage = () => {
             label: 'Apps',
             icon: <AppsIcon sx={{ fontSize: 56 }} />,
             content: <AppsSettings />,
+        },
+        {
+            key: DECORATE_TREE_SETTINGS_SECTION_KEY,
+            label: 'Decorate Tree',
+            icon: <ParkIcon sx={{ fontSize: 56 }} />,
+            title: 'Decorate the Tree',
+            content: <DecorateTreeSettings />,
         },
         shellSection,
         filesSection,

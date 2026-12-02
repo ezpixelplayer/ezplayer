@@ -118,6 +118,36 @@ export function registerFileListHandlers() {
         shell.openExternal(url);
     });
 
+    // A page served by the player itself (such as /decorate/), shown in a window of our own Chromium.
+    let appPageWindow: BrowserWindow | undefined;
+    ipcMain.handle('open-app-window', async (_event, url: string) => {
+        if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Only http(s) pages can be opened');
+        if (appPageWindow && !appPageWindow.isDestroyed()) {
+            await appPageWindow.loadURL(url);
+            appPageWindow.show();
+            appPageWindow.focus();
+            return;
+        }
+        const win = new BrowserWindow({
+            width: 520,
+            height: 900,
+            autoHideMenuBar: true,
+            backgroundColor: '#0b0a14',
+            webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+        });
+        win.setMenuBarVisibility(false);
+        // Links out of the page go to the system browser; the window stays on the player's page.
+        win.webContents.setWindowOpenHandler(({ url: target }) => {
+            if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
+            return { action: 'deny' };
+        });
+        win.on('closed', () => {
+            if (appPageWindow === win) appPageWindow = undefined;
+        });
+        appPageWindow = win;
+        await win.loadURL(url);
+    });
+
     ipcMain.handle('getVersions', () => {
         return ezpVersions;
     });
