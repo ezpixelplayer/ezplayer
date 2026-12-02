@@ -403,8 +403,9 @@ export function refreshInterfaces(): void {
 const INTERFACE_WATCH_MS = 10_000;
 let interfaceWatch: NodeJS.Timeout | undefined;
 
-/** Keep `interfaces` current as links come and go, so the screen's networks and warnings follow. */
-export function watchInterfaces(): void {
+/** Keep `interfaces` current as links come and go, so the screen's networks and warnings follow;
+ *  `onChange` is told of each change. */
+export function watchInterfaces(onChange?: () => void): void {
     if (interfaceWatch) return;
     interfaceWatch = setInterval(() => {
         const now = hostNetworks();
@@ -414,6 +415,7 @@ export function watchInterfaces(): void {
         );
         state.interfaces = now;
         publish();
+        onChange?.();
     }, INTERFACE_WATCH_MS);
     interfaceWatch.unref?.();
 }

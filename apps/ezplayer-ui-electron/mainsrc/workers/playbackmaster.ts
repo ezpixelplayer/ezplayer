@@ -119,7 +119,7 @@ import { startAsyncCounts, startELDMonitor, startGCLogging } from './perfmon';
 import { begin as hirezTimerBegin } from '../win-hirez-timer/winhirestimer';
 
 import process from 'node:process';
-import { networkInterfaces, totalmem } from 'node:os';
+import { totalmem } from 'node:os';
 import { OverallFrameSendStats, resetFrameSendStats, xbusySleep } from './framesend';
 import { PixelPipeline, blendModeFromSettings } from './pixelpipeline';
 import type { OverlayCommand, OverlayResult } from './overlaytypes';
@@ -499,19 +499,8 @@ const recoveredAddresses = new Set<string>();
 /** Passes in a row (about one a second) in which a sender's error count grew; this many reopen it. */
 const SEND_ERROR_PASSES = 5;
 const sendErrorRuns = new Map<string, { errors: number; run: number }>();
-let lastInterfaceKey: string | undefined;
-
-/** This computer's non-loopback IPv4 addresses, as one string to compare between passes. */
-function interfaceKey(): string {
-    const out: string[] = [];
-    for (const [name, addrs] of Object.entries(networkInterfaces())) {
-        for (const a of addrs ?? []) {
-            const v4 = a.family === 'IPv4' || (a.family as unknown) === 4;
-            if (v4 && !a.internal) out.push(`${name}=${a.address}`);
-        }
-    }
-    return out.sort().join(' ');
-}
+/** Set when the main process reports a network interface change; the next sender pass acts on it. */
+let interfacesChangedPending = false;
 
 /** Whether this pass's error count makes a run long enough to give up on the socket. */
 function sendErrorsPersist(key: string, errors: number | undefined): boolean {
@@ -543,13 +532,10 @@ async function openOrReopenSenders(): Promise<void> {
 
     // A network interface that appeared, went away or changed address leaves
     // every open socket on whatever route it had: give them all a fresh one.
-    const ifKey = interfaceKey();
-    const interfacesChanged = lastInterfaceKey !== undefined && ifKey !== lastInterfaceKey;
-    if (interfacesChanged)
-        emitInfo(`Network interfaces changed (${ifKey || 'none'}); reopening the controllers' data senders`);
-    lastInterfaceKey = ifKey;
-
     const now = Date.now();
+    const interfacesChanged = interfacesChangedPending;
+    interfacesChangedPending = false;
+    if (interfacesChanged) emitInfo("Network interfaces changed; reopening the controllers' data senders");
     const wanted: { index: number; why: string }[] = [];
     states.forEach((c, index) => {
         if (!c.setup.usable) return;
@@ -769,6 +755,28 @@ function remotePlaylistItems(playlistName: string | undefined): PlaylistSyncItem
     return items;
 }
 
+/** Remote Falcon refuses a playlist sync with more songs than this. */
+const RF_MAX_PLAYLIST_SONGS = 500;
+let rfTrimWarnedFor = 0;
+
+/** The first 500 songs of a longer list, said once per size; a longer sync is refused whole. */
+function trimForRemoteFalcon(items: PlaylistSyncItem[]): PlaylistSyncItem[] {
+    if (items.length <= RF_MAX_PLAYLIST_SONGS) return items;
+    if (rfTrimWarnedFor !== items.length) {
+        rfTrimWarnedFor = items.length;
+        emitWarning(
+            `Remote Falcon takes at most ${RF_MAX_PLAYLIST_SONGS} songs; the playlist has ${items.length}, so only the first ${RF_MAX_PLAYLIST_SONGS} are offered there`,
+        );
+    }
+    return items.slice(0, RF_MAX_PLAYLIST_SONGS);
+}
+
+/** The Remote Falcon song list for a playlist, cut to what Remote Falcon takes. */
+function trimmedRemotePlaylistItems(playlistName: string | undefined): PlaylistSyncItem[] | undefined {
+    const items = remotePlaylistItems(playlistName);
+    return items && trimForRemoteFalcon(items);
+}
+
 /** The playlist Remote Falcon should be showing: the active window's, or
  *  outside show hours the last configured entry's (last wins overlaps). */
 function remoteFalconPlaylistName(): string | undefined {
@@ -788,7 +796,7 @@ async function resyncRemoteFalcon(): Promise<ViewerControlResyncResult> {
     if (!vc?.remoteFalconToken) return { ok: false, message: 'No Remote Falcon token is set' };
     resyncRF();
     const name = remoteFalconPlaylistName();
-    const items = remotePlaylistItems(name);
+    const items = trimmedRemotePlaylistItems(name);
     if (!items) {
         return {
             ok: false,
@@ -821,7 +829,7 @@ function sendRemoteUpdate() {
     const upcoming = foregroundPlayerRunState.predictUpcoming(600_000, 1)[0];
     //emitInfo("Set RF Now Playing");
     setRFNowPlaying(now_playing?.title, upcoming?.title);
-    const items = remotePlaylistItems(rfStat.playlist);
+    const items = trimmedRemotePlaylistItems(rfStat.playlist);
     //emitInfo(`Set RF Now Playlists ${JSON.stringify(items)}`);
     if (items) setRFPlaylist(items);
     if (now_playing) {
@@ -1130,8 +1138,15 @@ function sendEzvcUpdate() {
         const diff = (now_playing.until ?? 0) - foregroundPlayerRunState.currentTime;
         if (diff >= 3000 && diff < 4000) {
             sendEzvcInitiateCheck();
-        } else if (scheduleInterruptsAtOnce(now_playing)) {
-            // The schedule lets a pick cut in mid-song, so ask as often as when idle.
+        } else if (
+            now_playing.type === 'Scheduled' &&
+            !foregroundPlayerRunState.immediateItem &&
+            foregroundPlayerRunState.interactiveQueue.length === 0 &&
+            scheduleInterruptsAtOnce(now_playing)
+        ) {
+            // The schedule lets a pick cut in mid-song, so ask as often as when idle,
+            // but only while the schedule itself is playing: a pick that is playing
+            // or waiting is not to be cut into by the next one.
             const dn = Date.now();
             if (dn - lastEzvcCheck > 5000) {
                 lastEzvcCheck = dn;
@@ -1581,6 +1596,10 @@ parentPort.on('message', async (command: PlayerCommand) => {
         case 'settings': {
             const settings = command.settings;
             dispatchSettings(settings);
+            break;
+        }
+        case 'interfaceschanged': {
+            interfacesChangedPending = true;
             break;
         }
         case 'cloudidentity': {
@@ -3338,6 +3357,7 @@ async function processQueue() {
                     const prevForeground = foregroundPlayerRunState;
                     foregroundPlayerRunState = new PlayerRunState(initializeTime);
                     foregroundPlayerRunState.repeatGuard = preserveRepeatGuard;
+                    applyRepeatRules(); // the new state's rules, with the carried history
                     backgroundPlayerRunState = new PlayerRunState(initializeTime);
                     if (preserveStops) {
                         foregroundPlayerRunState.stoppedIds = new Map(preserveFGStops);
