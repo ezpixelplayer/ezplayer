@@ -88,6 +88,10 @@ class OutputLoop {
     gWaitTotal: number;
     gDropped: number;
     gOverrun: number;
+    /** performance.now() minus Date.now(), smoothed: Date.now() moves in whole
+     *  milliseconds, and taking the offset fresh each frame would carry that step
+     *  into the send times. A jump of the wall clock is taken at once. */
+    wallOffset?: number;
 
     constructor(msg: OutputWorkerOpenMsg) {
         this.pool = new FramePool(msg.pool);
@@ -268,6 +272,13 @@ class OutputLoop {
         this.prevBatch = undefined;
     }
 
+    wallToPerf(): number {
+        const sample = performance.now() - Date.now();
+        if (this.wallOffset === undefined || Math.abs(sample - this.wallOffset) > 50) this.wallOffset = sample;
+        else this.wallOffset += (sample - this.wallOffset) / 64;
+        return this.wallOffset;
+    }
+
     async run() {
         let lastSeq = 0;
         while (!this.closing) {
@@ -296,7 +307,7 @@ class OutputLoop {
 
             const interval = meta.frameIntervalMs && meta.frameIntervalMs > 0 ? meta.frameIntervalMs : 50;
             // Target time crosses the thread boundary as wall clock; convert locally.
-            const targetPN = performance.now() + (meta.timeMs - Date.now());
+            const targetPN = meta.timeMs + this.wallToPerf();
             const now = performance.now();
             if (targetPN > now + 1) {
                 const t0 = performance.now();

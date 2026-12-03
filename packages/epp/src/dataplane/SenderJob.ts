@@ -165,7 +165,9 @@ export class SendJobState {
         for (const s of this.states) {
             s.reset();
             const frameTime = job.senders[i].sender?.minFrameTime() ?? 0;
-            if (sendTime < s.lastSendTime + frameTime - 0.1) {
+            // The targets jitter a little from frame to frame; a cap equal to the frame
+            // rate must pass every frame, not every other one.
+            if (sendTime < s.lastSendTime + frameTime - Math.min(2, frameTime / 10)) {
                 s.skippingThisFrame = true;
                 ++skipsDueToReq;
             } else if (job.senders[i].sender?.isCurrentlySending()) {
