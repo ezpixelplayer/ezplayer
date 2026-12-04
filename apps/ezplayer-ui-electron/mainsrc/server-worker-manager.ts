@@ -48,6 +48,7 @@ import {
     refreshInterfaces,
     hasRunningControllerOps,
     cancelQueuedAutomaticReads,
+    watchInterfaces,
 } from './controller-ops.js';
 import { dispatchUpdateCommand, setAutoUpdateOpsBroadcaster, publishAutoUpdateOps } from './ipcautoupdate.js';
 import { dispatchAppSettingsCommand, setAppSettingsBroadcaster } from './appSettings.js';
@@ -59,7 +60,7 @@ import type {
     ScheduledPlaylist,
     SequenceRecord,
 } from '@ezplayer/ezplayer-core';
-import { ViewObject, LayoutSettings, type MhFixtureInfo } from './workers/playbacktypes.js';
+import { ViewObject, LayoutSettings, type MhFixtureInfo, type PlayerCommand } from './workers/playbacktypes.js';
 import { getSettingsLinks } from './settingsLinks.js';
 
 // Polyfill for `__dirname` in ES Modules
@@ -253,6 +254,8 @@ export async function setUpServerWorker(config: ServerWorkerConfig): Promise<voi
         safeSend(getMainWindowRef?.(), 'update:controllerops', s);
     });
     refreshInterfaces();
+    // The playback worker reopens its senders on a change; it does not list interfaces itself.
+    watchInterfaces(() => playWorkerRef?.postMessage({ type: 'interfaceschanged' } satisfies PlayerCommand));
 
     // Software-update ops state goes to LAN/cloud WS clients the same way.
     // (The Electron push channel is handled inside ipcautoupdate itself.)

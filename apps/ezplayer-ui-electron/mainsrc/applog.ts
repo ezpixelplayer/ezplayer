@@ -102,6 +102,43 @@ export function installAppLog(): void {
     logger.log(`==== start pid=${process.pid} argv=${JSON.stringify(process.argv.slice(1))}`);
 }
 
+/** The last bytes of a file, or nothing when it cannot be read. */
+function tailOf(file: string, bytes: number): string {
+    try {
+        const fd = fs.openSync(file, 'r');
+        try {
+            const size = fs.fstatSync(fd).size;
+            const len = Math.min(bytes, size);
+            const buf = Buffer.alloc(len);
+            fs.readSync(fd, buf, 0, len, size - len);
+            return buf.toString('utf8');
+        } finally {
+            fs.closeSync(fd);
+        }
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * The last lines the previous run wrote to the main log, for an unclean-exit
+ * report: whatever stands before this run's own start marker, from the
+ * rotated file as well when the log turned over at this start.
+ */
+export function previousRunLogTail(maxChars = 3000): string | undefined {
+    const main = path.join(logsDir(), MAIN_LOG);
+    const marker = `==== start pid=${process.pid} `;
+    const recent = tailOf(main, 64 * 1024);
+    const at = recent.lastIndexOf(marker);
+    if (at < 0) return undefined;
+    let text = recent.slice(0, recent.lastIndexOf('\n', at) + 1);
+    if (text.trim().length < 200) text = tailOf(`${main}.1`, 64 * 1024) + text;
+    text = text.trimEnd();
+    if (!text) return undefined;
+    if (text.length > maxChars) text = text.slice(text.indexOf('\n', text.length - maxChars) + 1);
+    return text;
+}
+
 /** Delete log files untouched for MAX_LOG_AGE_MS; cap main-crash.log, which is appended forever. */
 export function pruneLogs(dir: string): void {
     let names: string[];

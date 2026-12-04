@@ -26,6 +26,7 @@ import { installDiagLogRing, primeDiagEnv } from './mainsrc/diagEnv.js';
 installDiagLogRing();
 import {
     beginSession,
+    previousRunLogTail,
     captureRendererConsole,
     guardStdio,
     installAppLog,
@@ -521,9 +522,11 @@ if (isToolVerb()) {
                 `Previous run (pid ${prev.pid}, ${prev.version}, started ${prev.startedAt}) did not exit normally`,
             );
             // No dump since it started suggests power loss or a kill rather than a crash.
+            const logTail = previousRunLogTail();
             reportDiagEvent('unclean-exit', 'previous run did not exit normally', undefined, {
                 ...prev,
                 ...crashDumpsSince(Date.parse(prev.startedAt)),
+                ...(logTail ? { logTail } : {}),
             });
         }
         startOutboxRetry();

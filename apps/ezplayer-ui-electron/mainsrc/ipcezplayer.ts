@@ -93,6 +93,8 @@ import { FSEQReaderAsync } from '@ezplayer/epp';
 
 import {
     CLOUD_API_ENDPOINTS,
+    cascadePlaylistDeletes,
+    cascadeSequenceDeletes,
     mergePlaylists,
     mergeSchedule,
     mergeSequences,
@@ -514,6 +516,28 @@ function withShowData<T>(fn: () => Promise<T>): Promise<T> {
     return next;
 }
 
+/** Store and announce playlists changed by a delete elsewhere. Runs inside the show-data chain. */
+async function storeCascadedPlaylists(changed: PlaylistRecord[]): Promise<void> {
+    if (!changed.length) return;
+    curPlaylists = mergePlaylists(changed, curPlaylists);
+    const showFolder = getCurrentShowFolder();
+    if (showFolder) await savePlaylistsAPI(showFolder, curPlaylists);
+    const filtered = curPlaylists.filter((r) => r.deleted !== true);
+    safeSend(updateWindow, 'update:playlist', filtered);
+    broadcastToWebSocket('playlists', filtered);
+}
+
+/** Store and announce schedules changed by a delete elsewhere. Runs inside the show-data chain. */
+async function storeCascadedSchedules(changed: ScheduledPlaylist[]): Promise<void> {
+    if (!changed.length) return;
+    curSchedule = mergeSchedule(changed, curSchedule);
+    const showFolder = getCurrentShowFolder();
+    if (showFolder) await saveScheduleAPI(showFolder, curSchedule);
+    const filtered = curSchedule.filter((r) => r.deleted !== true);
+    safeSend(updateWindow, 'update:schedule', filtered);
+    broadcastToWebSocket('schedule', filtered);
+}
+
 // Exported handler functions that can be called from both IPC and REST endpoints
 export function updatePlaylistsHandler(recs: PlaylistRecord[]): Promise<PlaylistRecord[]> {
     return withShowData(async () => {
@@ -529,7 +553,14 @@ export function updatePlaylistsHandler(recs: PlaylistRecord[]): Promise<Playlist
         const filtered = updList.filter((r) => r.deleted !== true);
         safeSend(updateWindow, 'update:playlist', filtered);
         broadcastToWebSocket('playlists', filtered);
-        scheduleUpdated();
+        // A deleted playlist takes its schedules with it, whoever deleted it.
+        const gone = new Set(uppl.filter((r) => r.deleted).map((r) => r.id));
+        const cascaded = cascadePlaylistDeletes(gone, curSchedule);
+        await storeCascadedSchedules(cascaded);
+        scheduleUpdated(
+            undefined,
+            `${uppl.length} playlist(s), ${gone.size} deleted, ${cascaded.length} schedule(s) cascaded`,
+        );
         return filtered;
     });
 }
@@ -548,7 +579,7 @@ export function updateScheduleHandler(recs: ScheduledPlaylist[]): Promise<Schedu
         const filtered = updList.filter((r) => r.deleted !== true);
         safeSend(updateWindow, 'update:schedule', filtered);
         broadcastToWebSocket('schedule', filtered);
-        scheduleUpdated();
+        scheduleUpdated(undefined, `${uppl.length} schedule(s), ${uppl.filter((r) => r.deleted).length} deleted`);
         return filtered;
     });
 }
@@ -648,7 +679,15 @@ async function commitSequenceUpdatesInner(uppl: SequenceRecord[]): Promise<Seque
     const filtered = updList.filter((r) => r.deleted !== true);
     safeSend(updateWindow, 'update:sequences', filtered);
     broadcastToWebSocket('sequences', filtered);
-    scheduleUpdated();
+    // A deleted song leaves every playlist and schedule that named it, whoever deleted it.
+    const gone = new Set(uppl.filter((r) => r.deleted).map((r) => r.id));
+    const cascade = cascadeSequenceDeletes(gone, curPlaylists, curSchedule);
+    await storeCascadedPlaylists(cascade.playlists);
+    await storeCascadedSchedules(cascade.schedules);
+    scheduleUpdated(
+        undefined,
+        `${uppl.length} sequence(s), ${gone.size} deleted, ${cascade.playlists.length} playlist(s) and ${cascade.schedules.length} schedule(s) cascaded`,
+    );
     updateCloudWorkerSequences(curSequences);
     if (newlyRendered.length) queueContentForDistribution(newlyRendered);
     return filtered;
@@ -759,7 +798,9 @@ export async function putSequencesWithDurations(recs: SequenceRecord[]): Promise
 
 // Passes our current info to the player
 //  (We may not always do this, if we do not wish to disrupt the playback)
-function scheduleUpdated(forceRestart?: boolean) {
+// `why` names what changed, so a schedule the player reinstalls mid-show can be traced to its source.
+function scheduleUpdated(forceRestart?: boolean, why = 'show folder') {
+    console.log(`[show-data] schedule update: ${why}`);
     playWorker?.postMessage({
         type: 'schedupdate',
         seqs: curSequences,
