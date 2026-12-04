@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
     Alert,
     Button,
+    Chip,
     CircularProgress,
     FormControl,
     FormControlLabel,
@@ -43,8 +44,13 @@ interface Target {
 const POLL_MS = 3000;
 const PHASE_TEXT: Record<DecorateStatus['phase'], string> = {
     off: 'Off',
-    lit: 'Lit: the tree is on the matrix',
-    resting: 'Resting: the show has the matrix',
+    lit: 'Live',
+    resting: 'Idle',
+};
+const PHASE_COLOR: Record<DecorateStatus['phase'], 'default' | 'success' | 'warning'> = {
+    off: 'default',
+    lit: 'success',
+    resting: 'warning',
 };
 
 /**
@@ -158,35 +164,39 @@ export const DecorateTreeSettings: React.FC = () => {
     const set = <K extends keyof DecorateConfig>(k: K, v: DecorateConfig[K]) => setDraft({ ...draft, [k]: v });
     const modelKnown = draft.model === '' || targets.some((t) => t.model === draft.model);
 
-    return (
-        <Box sx={{ p: 2, maxWidth: 640 }}>
-            <Stack spacing={2}>
-                <Typography variant="body2" color="text.secondary">
-                    Visitors hang ornaments on a tree from their phones and it lights up on the model you pick. They
-                    play it at <b>http://&lt;this computer&gt;:3000/decorate/</b> on the home network.
-                </Typography>
+    const count = status.decorations.length;
 
-                <FormControlLabel
-                    control={
-                        <Switch
-                            checked={draft.enabled}
-                            disabled={busy || (!draft.enabled && draft.model === '')}
-                            onChange={(e) => void put({ enabled: e.target.checked })}
-                        />
-                    }
-                    label={draft.enabled ? 'On: visitors can decorate' : 'Off'}
-                />
+    return (
+        <Box sx={{ p: 2, maxWidth: 560 }}>
+            <Stack spacing={1.5}>
+                <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                    <FormControlLabel
+                        sx={{ m: 0 }}
+                        control={
+                            <Switch
+                                checked={draft.enabled}
+                                disabled={busy || (!draft.enabled && draft.model === '')}
+                                onChange={(e) => void put({ enabled: e.target.checked })}
+                            />
+                        }
+                        label={draft.enabled ? 'Game is on' : 'Game is off'}
+                    />
+                    <Stack direction="row" spacing={0.5}>
+                        <Chip size="small" color={PHASE_COLOR[status.phase]} label={PHASE_TEXT[status.phase]} />
+                        <Chip size="small" variant="outlined" label={`${count} decoration${count === 1 ? '' : 's'}`} />
+                    </Stack>
+                </Stack>
                 {!draft.enabled && draft.model === '' && (
                     <Typography variant="caption" color="text.secondary">
-                        Pick a model and save before switching it on.
+                        Choose a model and save before turning the game on.
                     </Typography>
                 )}
 
                 <FormControl fullWidth size="small">
-                    <InputLabel id="decorate-model-label">Model</InputLabel>
+                    <InputLabel id="decorate-model-label">Model to light up</InputLabel>
                     <Select
                         labelId="decorate-model-label"
-                        label="Model"
+                        label="Model to light up"
                         value={draft.model}
                         onChange={(e) => set('model', e.target.value)}
                     >
@@ -196,17 +206,17 @@ export const DecorateTreeSettings: React.FC = () => {
                         {!modelKnown && <MenuItem value={draft.model}>{draft.model} (not found)</MenuItem>}
                         {targets.map((t) => (
                             <MenuItem key={t.model} value={t.model}>
-                                {t.model} ({t.width} x {t.height})
+                                {t.model} ({t.width} × {t.height})
                             </MenuItem>
                         ))}
                     </Select>
                 </FormControl>
 
-                <Stack direction="row" spacing={2}>
+                <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' } }}>
                     <TextField
                         size="small"
                         type="number"
-                        label="Frames per second"
+                        label="Frame rate (fps)"
                         value={draft.fps}
                         inputProps={{ min: 5, max: 30 }}
                         onChange={(e) => set('fps', Number(e.target.value))}
@@ -214,8 +224,7 @@ export const DecorateTreeSettings: React.FC = () => {
                     <TextField
                         size="small"
                         type="number"
-                        label="Rest after (minutes)"
-                        helperText="0 keeps it lit"
+                        label="Idle time (min)"
                         value={draft.idleMinutes}
                         inputProps={{ min: 0, max: 240 }}
                         onChange={(e) => set('idleMinutes', Number(e.target.value))}
@@ -223,30 +232,34 @@ export const DecorateTreeSettings: React.FC = () => {
                     <TextField
                         size="small"
                         type="number"
-                        label="Most decorations"
+                        label="Max decorations"
                         value={draft.maxDecorations}
                         inputProps={{ min: 5, max: 100 }}
                         onChange={(e) => set('maxDecorations', Number(e.target.value))}
                     />
-                </Stack>
+                </Box>
+                <Typography variant="caption" color="text.secondary">
+                    Idle time: the show takes the display back after this long with no activity (0 keeps the tree lit).
+                </Typography>
 
-                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                    <Button variant="contained" disabled={busy} onClick={() => void put(draft, 'Saved.')}>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Button size="small" variant="contained" disabled={busy} onClick={() => void put(draft, 'Saved.')}>
                         Save
                     </Button>
-                    <Button variant="outlined" startIcon={<OpenInNewIcon />} onClick={openPage}>
-                        Open the visitor page
+                    <Button size="small" variant="outlined" startIcon={<OpenInNewIcon />} onClick={openPage}>
+                        Open visitor page
                     </Button>
-                    <Button variant="outlined" color="warning" disabled={busy} onClick={() => void clearTree()}>
-                        Clear the tree
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        color="warning"
+                        disabled={busy}
+                        onClick={() => void clearTree()}
+                    >
+                        Clear tree
                     </Button>
                 </Stack>
 
-                <Typography variant="body2">
-                    Status: <b>{PHASE_TEXT[status.phase]}</b>
-                    {' · '}
-                    {status.decorations.length} decoration{status.decorations.length === 1 ? '' : 's'}
-                </Typography>
                 {status.message && <Alert severity="info">{status.message}</Alert>}
                 {note && <Alert severity="success">{note}</Alert>}
                 {error && <Alert severity="error">{error}</Alert>}
