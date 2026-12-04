@@ -577,7 +577,7 @@ export function updatePlaylistsHandler(recs: PlaylistRecord[]): Promise<Playlist
         const filtered = updList.filter((r) => r.deleted !== true);
         safeSend(updateWindow, 'update:playlist', filtered);
         broadcastToWebSocket('playlists', filtered);
-        // A deleted playlist takes its schedules with it, whoever deleted it.
+        // A deleted playlist takes its schedules with it
         const gone = new Set(uppl.filter((r) => r.deleted).map((r) => r.id));
         const cascaded = cascadePlaylistDeletes(gone, curSchedule);
         await storeCascadedSchedules(cascaded);
