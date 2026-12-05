@@ -49,6 +49,9 @@ import {
     getSeqTimesMS,
     LatestFrameRingBuffer,
     PlayerRunState,
+    modelSpreadsAcrossPorts,
+    DEFAULT_REPEAT_MATCH,
+    type RepeatMatch,
     portIntentFromModelIntents,
     songVolumeScale,
     resolveVolumeTargets,
@@ -148,9 +151,11 @@ import {
     setEzvcControlEnabled,
     setEzvcPlaylist,
     setEzvcResyncCallback,
+    setEzvcRulesCallback,
     setEzvcPlaying,
     setEzvcSchedule,
 } from './ezvcparent';
+import type { EzvcCloudRules } from './ezvcsync';
 import { randomUUID } from 'node:crypto';
 import { playableAudioPath } from '../data/derived-audio.js';
 import { throwLater } from '../faultinject.js';
@@ -491,6 +496,20 @@ const lastSenderOpen = new Map<string, number>();
 const SENDER_OPEN_GAP_MS = 30_000;
 /** Addresses that turned reachable since the last pass. */
 const recoveredAddresses = new Set<string>();
+/** Passes in a row (about one a second) in which a sender's error count grew; this many reopen it. */
+const SEND_ERROR_PASSES = 5;
+const sendErrorRuns = new Map<string, { errors: number; run: number }>();
+/** Set when the main process reports a network interface change; the next sender pass acts on it. */
+let interfacesChangedPending = false;
+
+/** Whether this pass's error count makes a run long enough to give up on the socket. */
+function sendErrorsPersist(key: string, errors: number | undefined): boolean {
+    if (errors === undefined) return false;
+    const prev = sendErrorRuns.get(key);
+    const run = prev && errors > prev.errors ? prev.run + 1 : 0;
+    sendErrorRuns.set(key, { errors, run });
+    return run >= SEND_ERROR_PASSES;
+}
 
 /**
  * Give a controller a working data sender, in either of two cases where it
@@ -511,18 +530,35 @@ async function openOrReopenSenders(): Promise<void> {
     if (!pipeline || !controllerStates) return;
     const states = controllerStates;
 
+    // A network interface that appeared, went away or changed address leaves
+    // every open socket on whatever route it had: give them all a fresh one.
     const now = Date.now();
+    const interfacesChanged = interfacesChangedPending;
+    interfacesChangedPending = false;
+    if (interfacesChanged) emitInfo("Network interfaces changed; reopening the controllers' data senders");
     const wanted: { index: number; why: string }[] = [];
     states.forEach((c, index) => {
         if (!c.setup.usable) return;
         const key = c.setup.address?.trim() ?? '';
         const failed = c.report?.status === 'error';
         const recovered = recoveredAddresses.has(key);
-        if (!failed && !recovered) return;
-        recoveredAddresses.delete(key);
+        const erring = sendErrorsPersist(key, pipeline.senderStats(c.setup.name)?.errors);
+        const why = failed
+            ? 'opened on retry'
+            : recovered
+              ? 'reopened after coming back'
+              : erring
+                ? 'reopened after repeated send errors'
+                : interfacesChanged
+                  ? 'reopened after a network interface change'
+                  : undefined;
+        if (!why) return;
+        // A recovery waits for the gap rather than being thrown away by it.
         if (now - (lastSenderOpen.get(key) ?? 0) < SENDER_OPEN_GAP_MS) return;
+        recoveredAddresses.delete(key);
+        sendErrorRuns.delete(key);
         lastSenderOpen.set(key, now);
-        wanted.push({ index, why: failed ? 'opened on retry' : 'reopened after coming back' });
+        wanted.push({ index, why });
     });
     if (!wanted.length) return;
 
@@ -703,7 +739,7 @@ function releaseDeferredRFCheck() {
  *  playlist (renamed since the schedule entry was written).  Undefined rather
  *  than empty: an empty list would clear the list on the site. */
 function remotePlaylistItems(playlistName: string | undefined): PlaylistSyncItem[] | undefined {
-    const pl = curPlaylists?.find((p) => p.title.toLowerCase() === playlistName?.toLowerCase());
+    const pl = curPlaylists?.find((p) => !p.deleted && p.title.toLowerCase() === playlistName?.toLowerCase());
     if (!pl) return undefined;
     const items: PlaylistSyncItem[] = [];
     for (const i of pl.items) {
@@ -717,6 +753,28 @@ function remotePlaylistItems(playlistName: string | undefined): PlaylistSyncItem
         });
     }
     return items;
+}
+
+/** Remote Falcon refuses a playlist sync with more songs than this. */
+const RF_MAX_PLAYLIST_SONGS = 500;
+let rfTrimWarnedFor = 0;
+
+/** The first 500 songs of a longer list, said once per size; a longer sync is refused whole. */
+function trimForRemoteFalcon(items: PlaylistSyncItem[]): PlaylistSyncItem[] {
+    if (items.length <= RF_MAX_PLAYLIST_SONGS) return items;
+    if (rfTrimWarnedFor !== items.length) {
+        rfTrimWarnedFor = items.length;
+        emitWarning(
+            `Remote Falcon takes at most ${RF_MAX_PLAYLIST_SONGS} songs; the playlist has ${items.length}, so only the first ${RF_MAX_PLAYLIST_SONGS} are offered there`,
+        );
+    }
+    return items.slice(0, RF_MAX_PLAYLIST_SONGS);
+}
+
+/** The Remote Falcon song list for a playlist, cut to what Remote Falcon takes. */
+function trimmedRemotePlaylistItems(playlistName: string | undefined): PlaylistSyncItem[] | undefined {
+    const items = remotePlaylistItems(playlistName);
+    return items && trimForRemoteFalcon(items);
 }
 
 /** The playlist Remote Falcon should be showing: the active window's, or
@@ -738,7 +796,7 @@ async function resyncRemoteFalcon(): Promise<ViewerControlResyncResult> {
     if (!vc?.remoteFalconToken) return { ok: false, message: 'No Remote Falcon token is set' };
     resyncRF();
     const name = remoteFalconPlaylistName();
-    const items = remotePlaylistItems(name);
+    const items = trimmedRemotePlaylistItems(name);
     if (!items) {
         return {
             ok: false,
@@ -771,7 +829,7 @@ function sendRemoteUpdate() {
     const upcoming = foregroundPlayerRunState.predictUpcoming(600_000, 1)[0];
     //emitInfo("Set RF Now Playing");
     setRFNowPlaying(now_playing?.title, upcoming?.title);
-    const items = remotePlaylistItems(rfStat.playlist);
+    const items = trimmedRemotePlaylistItems(rfStat.playlist);
     //emitInfo(`Set RF Now Playlists ${JSON.stringify(items)}`);
     if (items) setRFPlaylist(items);
     if (now_playing) {
@@ -802,11 +860,13 @@ function viewerPickDropReason(songId: string): { reason: VcDropReason; songsAgo?
     const fs = foregroundPlayerRunState;
     const n = fs.repeatGuard.spacing;
     if (!(n > 0)) return undefined;
-    if (currentForegroundPlayingItem()?.sequence_id === songId) return { reason: 'playing' };
-    if (fs.immediateItem?.seqId === songId || fs.interactiveQueue.some((q) => q.seqId === songId)) {
+    // Another take on the same song counts as the song, per the repeat match setting.
+    const same = (id: string | undefined) => !!id && fs.repeatGuard.sameSong(id, songId);
+    if (same(currentForegroundPlayingItem()?.sequence_id)) return { reason: 'playing' };
+    if (same(fs.immediateItem?.seqId) || fs.interactiveQueue.some((q) => same(q.seqId))) {
         return { reason: 'queued' };
     }
-    if (fs.predictUpcoming(600_000, 1)[0]?.sequence_id === songId) return { reason: 'next' };
+    if (same(fs.predictUpcoming(600_000, 1)[0]?.sequence_id)) return { reason: 'next' };
     const since = fs.repeatGuard.songsSince(songId);
     if (since !== undefined && since < n) return { reason: 'recent', songsAgo: since };
     return undefined;
@@ -841,6 +901,53 @@ let ezvcPlayerToken: string | undefined = undefined;
 let ezvcConfigInitialized = false;
 let lastEzvcKey: string | undefined = undefined;
 let lastEzvcCheck: number = Date.now();
+
+/** The viewer page's repeat rule, as last read from the cloud. */
+let cloudViewerRules: EzvcCloudRules | undefined;
+let lastRulesWarning: string | undefined;
+/** Broader matches drop more picks. */
+const REPEAT_MATCH_RANK: Record<RepeatMatch, number> = { exact: 0, 'title-artist': 1, title: 2 };
+const REPEAT_MATCH_TEXT: Record<RepeatMatch, string> = {
+    exact: 'the one sequence',
+    'title-artist': 'same title and artist',
+    title: 'same title',
+};
+
+/**
+ * Set the repeat guard from this player's settings, falling back to the viewer
+ * page's rule where a setting is unset. A rule stricter than the page's is
+ * called out once: the page would accept picks this player then drops.
+ */
+function applyRepeatRules(): void {
+    const vc = latestSettings?.viewerControl;
+    const cloud = cloudViewerRules;
+    const spacing = Math.max(0, Math.floor(vc?.minSongsBetweenRepeats ?? cloud?.minBetweenSameSong ?? 0));
+    const match: RepeatMatch = vc?.repeatMatch ?? cloud?.repeatMatch ?? DEFAULT_REPEAT_MATCH;
+    foregroundPlayerRunState.repeatGuard.spacing = spacing;
+    foregroundPlayerRunState.repeatMatch = match;
+
+    let warning: string | undefined;
+    if (cloud && cloud.mode !== 'off' && spacing > 0) {
+        const stricter =
+            spacing > cloud.minBetweenSameSong || REPEAT_MATCH_RANK[match] > REPEAT_MATCH_RANK[cloud.repeatMatch];
+        if (stricter) {
+            warning =
+                `This player's repeat rule (${spacing} songs between repeats, ${REPEAT_MATCH_TEXT[match]}) is stricter ` +
+                `than the viewer page's (${cloud.minBetweenSameSong}, ${REPEAT_MATCH_TEXT[cloud.repeatMatch]}), so the page ` +
+                'will accept picks this player then drops. Loosen Songs between repeats here, or tighten the rule in the show settings.';
+        }
+    }
+    if (warning !== lastRulesWarning) {
+        lastRulesWarning = warning;
+        if (warning) emitWarning(warning);
+    }
+}
+
+/** Whether the schedule playing this item has "other schedules interrupt immediately" on. */
+function scheduleInterruptsAtOnce(item: PlayingItem): boolean {
+    if (!item.schedule_id) return false;
+    return curSchedule?.find((s) => s.id === item.schedule_id)?.preferHardCutIn === true;
+}
 let lastEzvcPlayingKey: string | undefined = undefined;
 /** When now-playing was last offered to the worker; re-offered on a timer because the
  *  worker may drop or fail a push. */
@@ -893,6 +1000,10 @@ function configureEzvc() {
             priority: 3,
             source: 'viewer',
         });
+    });
+    setEzvcRulesCallback((rules) => {
+        cloudViewerRules = rules;
+        applyRepeatRules();
     });
     setEzvcResyncCallback(() => {
         // Reset our own dedup so sendEzvcUpdate() pushes the full snapshot.
@@ -1006,7 +1117,7 @@ function sendEzvcUpdate() {
     // ---- interactive-only: needs the active window's playlist ------------
     if (!ezWindow) return;
 
-    const pl = curPlaylists?.find((p) => p.title.toLowerCase() === ezWindow.playlist.toLowerCase());
+    const pl = curPlaylists?.find((p) => !p.deleted && p.title.toLowerCase() === ezWindow.playlist.toLowerCase());
     if (pl) {
         const songs: VcSong[] = [];
         for (const i of pl.items) {
@@ -1027,6 +1138,20 @@ function sendEzvcUpdate() {
         const diff = (now_playing.until ?? 0) - foregroundPlayerRunState.currentTime;
         if (diff >= 3000 && diff < 4000) {
             sendEzvcInitiateCheck();
+        } else if (
+            now_playing.type === 'Scheduled' &&
+            !foregroundPlayerRunState.immediateItem &&
+            foregroundPlayerRunState.interactiveQueue.length === 0 &&
+            scheduleInterruptsAtOnce(now_playing)
+        ) {
+            // The schedule lets a pick cut in mid-song, so ask as often as when idle,
+            // but only while the schedule itself is playing: a pick that is playing
+            // or waiting is not to be cut into by the next one.
+            const dn = Date.now();
+            if (dn - lastEzvcCheck > 5000) {
+                lastEzvcCheck = dn;
+                sendEzvcInitiateCheck();
+            }
         }
     } else {
         const dn = Date.now();
@@ -1473,6 +1598,10 @@ parentPort.on('message', async (command: PlayerCommand) => {
             dispatchSettings(settings);
             break;
         }
+        case 'interfaceschanged': {
+            interfacesChangedPending = true;
+            break;
+        }
         case 'cloudidentity': {
             // Fall back to cloudUrl when no election has happened yet.
             ezvcCloudUrl = command.liveUrl || command.cloudUrl || undefined;
@@ -1707,10 +1836,7 @@ function dispatchSettings(settings: PlaybackSettings) {
     multiSync.configure(multisyncConfigFor(settings.sync?.multisync));
     sendIdleBlackFrames = settings.sendIdleBlackFrames !== false;
     curPipeline?.settings({ blackFramesEnabled: sendIdleBlackFrames });
-    foregroundPlayerRunState.repeatGuard.spacing = Math.max(
-        0,
-        Math.floor(settings.viewerControl?.minSongsBetweenRepeats ?? 0),
-    );
+    applyRepeatRules();
     const nasa = settings.audioSyncAdjust ?? 0;
     if (nasa != playbackParams.audioTimeAdjMs) {
         playbackParams.audioTimeAdjMs = nasa;
@@ -2594,7 +2720,10 @@ function modelIntentOf(m: XlModelChannelInfo): ControllerModelIntent {
         if (cc.srCascadeOnPort !== undefined) intent.srCascadeOnPort = cc.srCascadeOnPort;
         if (cc.srMaxCascade !== undefined) intent.srMaxCascade = cc.srMaxCascade;
     }
+    // Per-string spans put each string on its own port downstream, so a model
+    // xLights wires as one line (arches, candy canes) is left as one string.
     if (
+        modelSpreadsAcrossPorts(m.displayAs) &&
         m.numPhysicalStrings > 1 &&
         m.stringStartChannels.length === m.numPhysicalStrings &&
         m.stringNodeCounts.length === m.numPhysicalStrings
@@ -3228,6 +3357,7 @@ async function processQueue() {
                     const prevForeground = foregroundPlayerRunState;
                     foregroundPlayerRunState = new PlayerRunState(initializeTime);
                     foregroundPlayerRunState.repeatGuard = preserveRepeatGuard;
+                    applyRepeatRules(); // the new state's rules, with the carried history
                     backgroundPlayerRunState = new PlayerRunState(initializeTime);
                     if (preserveStops) {
                         foregroundPlayerRunState.stoppedIds = new Map(preserveFGStops);

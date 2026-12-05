@@ -146,6 +146,7 @@ export type PlayerCommand =
       }
     | { type: 'frontendcmd'; cmd: EZPlayerCommand }
     | { type: 'settings'; settings: PlaybackSettings }
+    | { type: 'interfaceschanged' }
     | { type: 'rpc'; rpc: RPCRequest }
     | { type: 'rpc-response'; response: RPCResponse }
     // The player's cloud identity, pushed from the main process so the

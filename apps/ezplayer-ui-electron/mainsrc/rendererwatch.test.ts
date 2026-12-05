@@ -35,10 +35,12 @@ class FakeContents extends EventEmitter {
     };
     // Like an idle page: the stack request settles only once script runs.
     mainFrame = { collectJavaScriptCallStack: vi.fn((): Promise<string | void> => new Promise(() => {})) };
+    /** What the page reports with each answer, as `document.visibilityState` would. */
+    visibility = 'visible';
     // Async, like real IPC.
     send = (channel: string, seq: number) => {
         if (channel === 'ezp:ping' && this.answering)
-            setTimeout(() => ipcMain.emit('ezp:pong', { sender: this }, seq), 0);
+            setTimeout(() => ipcMain.emit('ezp:pong', { sender: this }, seq, this.visibility), 0);
     };
 }
 
@@ -99,6 +101,21 @@ describe('watchRenderer', () => {
         await vi.advanceTimersByTimeAsync(READY_TIMEOUT_MS * 2);
         expect(reportDiagEvent).not.toHaveBeenCalled();
         win.webContents.answering = false;
+        await vi.advanceTimersByTimeAsync(HANG_AFTER_MS + 10_000);
+        expect(kinds()).toEqual(['renderer-hang']);
+    });
+
+    it('does not call a page that said it was hidden a hang when it goes quiet', async () => {
+        const win = setup();
+        ready(win);
+        win.webContents.visibility = 'hidden';
+        await vi.advanceTimersByTimeAsync(10_000);
+        win.webContents.answering = false;
+        await vi.advanceTimersByTimeAsync(HANG_AFTER_MS * 3);
+        expect(reportDiagEvent).not.toHaveBeenCalled();
+        // Shown again, it answers once (visibilitychange), then sticks for real.
+        win.webContents.visibility = 'visible';
+        ipcMain.emit('ezp:pong', { sender: win.webContents }, -1, 'visible');
         await vi.advanceTimersByTimeAsync(HANG_AFTER_MS + 10_000);
         expect(kinds()).toEqual(['renderer-hang']);
     });
