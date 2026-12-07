@@ -118,8 +118,11 @@ export function watchRenderer(win: BrowserWindow, recentErrors: () => string[]):
         console.log(`[renderer:main] app up ${Date.now() - loadStartedAt} ms after load started`);
         injectRendererFaults(wc);
     };
-    const onPong = (e: IpcMainEvent) => {
+    /** The page said it was hidden in its last answer; silence since then is throttling. */
+    let rendererHidden = false;
+    const onPong = (e: IpcMainEvent, _seq?: number, visibility?: string) => {
         if (e.sender !== wc) return;
+        rendererHidden = visibility === 'hidden';
         const now = Date.now();
         if (hangReported) {
             console.warn(`[renderer:main] answering again after ${Math.round((now - lastPongAt) / 1000)}s`);
@@ -136,10 +139,11 @@ export function watchRenderer(win: BrowserWindow, recentErrors: () => string[]):
         const now = Date.now();
         const tickGapMs = now - lastTickAt;
         lastTickAt = now;
-        // Skip hidden or minimized windows (may be throttled) and ticks after
-        // a sleep or clock jump.
+        // Skip hidden or minimized windows and pages the renderer itself last
+        // reported hidden (covered on screen, so throttled), and ticks after a
+        // sleep or clock jump.
         const clockSkipped = tickGapMs > MAX_TICK_GAP_MS || tickGapMs < 0;
-        if (!ready || !win.isVisible() || win.isMinimized() || clockSkipped) {
+        if (!ready || !win.isVisible() || win.isMinimized() || rendererHidden || clockSkipped) {
             lastPongAt = now;
             return;
         }

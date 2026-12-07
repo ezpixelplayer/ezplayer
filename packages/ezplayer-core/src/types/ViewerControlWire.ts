@@ -117,6 +117,9 @@ export interface VcPublicSong {
     votes?: number;
     /** Selectable now (not playing/next, not in cooldown). */
     eligible: boolean;
+    /** Place in the order viewers' songs would play, 0 first, by the rule
+     *  that picks the next song. Absent when the song is not in the running. */
+    rank?: number;
     /** This viewer already requested/voted this specific song. */
     actedByViewer: boolean;
     [k: string]: unknown;

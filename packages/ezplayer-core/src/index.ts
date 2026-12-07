@@ -259,6 +259,9 @@ export type {
 export { CLOUD_API_ENDPOINTS } from './constants/CloudApiEndpoints';
 
 export { mergePlaylists, mergeSchedule, mergeSequences } from './util/Mergers';
+export { DEFAULT_REPEAT_MATCH, repeatKeyFor, type RepeatMatch } from './util/repeatMatch';
+export { cascadePlaylistDeletes, cascadeSequenceDeletes } from './util/deleteCascade';
+export { modelSpreadsAcrossPorts } from './util/onePortModels';
 
 export { isSequencePlayable } from './util/seqFilter';
 
