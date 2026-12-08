@@ -45,6 +45,35 @@ const PortField: React.FC<{
     );
 };
 
+/** Decimal field for a share from 0 to `max`; commits on blur, empty commits `undefined` (use default). */
+const FractionField: React.FC<{
+    label: string;
+    value: number | undefined;
+    placeholder: string;
+    max: number;
+    onCommit: (value: number | undefined) => void;
+    helperText?: string;
+}> = ({ label, value, placeholder, max, onCommit, helperText }) => {
+    const [local, setLocal] = React.useState(value === undefined ? '' : String(value));
+    React.useEffect(() => setLocal(value === undefined ? '' : String(value)), [value]);
+    return (
+        <TextField
+            size="small"
+            label={label}
+            value={local}
+            placeholder={placeholder}
+            helperText={helperText}
+            InputLabelProps={{ shrink: true }}
+            inputProps={{ inputMode: 'decimal' }}
+            onChange={(e) => setLocal(e.target.value.replace(/[^0-9.]/g, ''))}
+            onBlur={() => {
+                const n = Number(local);
+                onCommit(local !== '' && Number.isFinite(n) && n >= 0 && n <= max ? n : undefined);
+            }}
+        />
+    );
+};
+
 export const PlayerSettings: React.FC = () => {
     const dispatch = useDispatch<AppDispatch>();
     const settings = useSelector((s: RootState) => s.playbackSettings.settings);
@@ -240,6 +269,14 @@ export const PlayerSettings: React.FC = () => {
                     placeholder="4048"
                     helperText="Takes effect when the show folder reloads or the player restarts."
                     onCommit={(v) => dispatch(playbackSettingsActions.setAdvancedDdpPort(v))}
+                />
+                <FractionField
+                    label="Packet spread"
+                    value={settings.advanced?.sendSlotFraction}
+                    placeholder="0.5"
+                    max={0.95}
+                    helperText="Share of each frame interval a frame's packets are spread over, 0 to 0.95. 0 sends each frame as one burst."
+                    onCommit={(v) => dispatch(playbackSettingsActions.setAdvancedSendSlotFraction(v))}
                 />
             </Box>
         </Box>
