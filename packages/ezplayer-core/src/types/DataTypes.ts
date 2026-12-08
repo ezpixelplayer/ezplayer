@@ -1114,6 +1114,9 @@ export interface AdvancedPlaybackSettings {
     /** DDP output port override (default 4048). Takes effect when controllers
      *  reopen (show folder reload or player restart). */
     ddpPort?: number;
+    /** Share of each frame interval a frame's packets are spread over, 0 to
+     *  0.95 (default 0.5); 0 sends each frame as one burst. */
+    sendSlotFraction?: number;
     /** UDP port for overlay lease payloads (default 4049). Takes effect when the
      *  pipeline restarts (show folder reload or player restart). */
     overlayPort?: number;

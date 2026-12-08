@@ -848,7 +848,8 @@ control, sync output (FPP MultiSync master), and advanced overrides.
         }
     },
     "advanced": {
-        "ddpPort": 4048
+        "ddpPort": 4048,
+        "sendSlotFraction": 0.5
     }
 }
 ```
@@ -859,7 +860,9 @@ rate of test patterns and overlays while no sequence is playing. `sync.multisync
 output (see [FPP compatibility](./fpp-compat.md#multisync-master)); empty
 `remotes` means multicast, and `port`/`multicastAddress` are optional
 overrides. `advanced.ddpPort` overrides the DDP output port (default 4048)
-and takes effect when controllers reopen.
+and takes effect when controllers reopen. `advanced.sendSlotFraction` (0 to
+0.95, default 0.5) is the share of each frame interval a frame's packets are
+spread over; 0 sends each frame as one burst.
 
 The example is not the whole object: `PlaybackSettings` also carries
 `normalizeNewSongs`, `jukebox`, `testSequenceTags`, `mediaFolder`, the
