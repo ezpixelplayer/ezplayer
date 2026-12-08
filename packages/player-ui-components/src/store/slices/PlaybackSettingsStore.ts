@@ -317,6 +317,9 @@ const playbackSettingsSlice = createSlice({
         setAdvancedDdpPort(state, action: PayloadAction<number | undefined>) {
             (state.settings.advanced ??= {}).ddpPort = action.payload;
         },
+        setAdvancedSendSlotFraction(state, action: PayloadAction<number | undefined>) {
+            (state.settings.advanced ??= {}).sendSlotFraction = action.payload;
+        },
 
         setMediaFolder(state, action: PayloadAction<string | undefined>) {
             const next = action.payload?.trim();
@@ -438,6 +441,7 @@ export const {
     setContentDistributionFollowSongAdds,
     setContentDistributionPlaylistName,
     setAdvancedDdpPort,
+    setAdvancedSendSlotFraction,
     setMediaFolder,
     setDefaultVolume,
     addVolumeScheduleEntry,

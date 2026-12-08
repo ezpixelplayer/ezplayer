@@ -1792,6 +1792,7 @@ function dispatchSettings(settings: PlaybackSettings) {
     multiSync.configure(multisyncConfigFor(settings.sync?.multisync));
     sendIdleBlackFrames = settings.sendIdleBlackFrames !== false;
     if (curSender) curSender.blackFramesEnabled = sendIdleBlackFrames;
+    applySendSlotFraction(settings);
     applyRepeatRules();
     const nasa = settings.audioSyncAdjust ?? 0;
     if (nasa != playbackParams.audioTimeAdjMs) {
@@ -2022,6 +2023,22 @@ let isStopped = false;
 let shouldRestart = false;
 const multiSync = new MultiSyncSender();
 let sendIdleBlackFrames = true;
+/** Most of a frame interval the paced send may spread a frame's packets over; 0 sends one burst per frame. */
+let maxSlotFraction = 0.5;
+
+function pacedSendDescription(fraction: number): string {
+    return fraction > 0 ? `Paced send: slot fraction ${fraction}` : 'Paced send off: each frame goes out as one burst';
+}
+
+/** Take the slot fraction from settings; unset or out of range means the default. */
+function applySendSlotFraction(settings: PlaybackSettings) {
+    const f = settings.advanced?.sendSlotFraction;
+    const next = f !== undefined && Number.isFinite(f) && f >= 0 && f <= 0.95 ? f : 0.5;
+    if (next === maxSlotFraction) return;
+    maxSlotFraction = next;
+    emitInfo(pacedSendDescription(next));
+    if (curSender) curSender.maxSlotFraction = next;
+}
 /** `suppressoutput` command: frames are produced but no packets go to controllers. */
 let outputSuppressed = false;
 let curSender: FrameSender | undefined;
@@ -2885,19 +2902,8 @@ async function processQueue() {
     const sender: FrameSender = new FrameSender();
     sender.emitError = (e) => emitError(e.message);
     sender.emitWarning = emitWarning;
-    // Override for the paced-send slot fraction (0 = pacing off, one burst
-    // per frame); the built-in default otherwise applies.
-    {
-        const f = Number(process.env.EZP_SEND_SLOT_FRACTION);
-        if (process.env.EZP_SEND_SLOT_FRACTION !== undefined && Number.isFinite(f) && f >= 0 && f <= 0.95) {
-            sender.maxSlotFraction = f;
-        }
-        emitInfo(
-            sender.maxSlotFraction > 0
-                ? `Paced send: slot fraction ${sender.maxSlotFraction}`
-                : 'Paced send off: each frame goes out as one burst',
-        );
-    }
+    sender.maxSlotFraction = maxSlotFraction;
+    emitInfo(pacedSendDescription(maxSlotFraction));
     sender.blackFramesEnabled = sendIdleBlackFrames;
     sender.outputEnabled = !outputSuppressed;
     curSender = sender;

@@ -184,7 +184,7 @@ export class FrameSender {
         if (!this.outputEnabled) return;
         if (!this.blackFrame || !this.job || !this.state) return;
         if (this.sendInProgress) return; // A send is still running; skip this black frame
-        this.releasePrevFrame();
+        this.reportPrevBatch();
         this.job!.dataBuffers = [this.blackFrame];
         this.job.slotFraction = this.slotFractionFor(args.frameInterval ?? 50);
         this.state.initialize(args.targetFramePN, this.job, args.frameInterval ?? 50);
@@ -289,6 +289,7 @@ export class FrameSender {
                     this.exportBuffer.publishFrom(this.job.dataBuffers[0].subarray(0, this.nChannels));
                 }
 
+                this.reportPrevBatch();
                 this.job.slotFraction = this.slotFractionFor(args.frameInterval);
                 const res = this.state.initialize(args.targetFramePN, this.job, args.frameInterval);
                 args.playbackStats.cframesSkippedDueToDirectiveCumulative += res.skipsDueToReq;
@@ -389,18 +390,26 @@ export class FrameSender {
         endFrame(this.state);
     }
 
-    private releasePrevFrame() {
-        if (this.prevSendBatch) {
-            for (const s of this.prevSendBatch) {
-                if (!s.isComplete()) {
-                    //this.emitWarning?.(`Sender for ${s.sender.address} missed the deadline`);
-                }
-                if (s.err) {
-                    this.emitWarning?.(`Send error for ${s.sender.address}: ${s.err}`);
-                }
+    /** Per address: when a send error was last logged and how many went unlogged since. */
+    private sendErrorLog = new Map<string, { at: number; unlogged: number }>();
+    private static readonly SEND_ERROR_LOG_GAP_MS = 10_000;
+
+    private reportPrevBatch() {
+        if (!this.prevSendBatch) return;
+        for (const s of this.prevSendBatch) {
+            if (!s.err) continue;
+            // A dead link errors every frame; the log gets one line per address every few seconds.
+            const now = Date.now();
+            const prior = this.sendErrorLog.get(s.sender.address);
+            if (prior && now - prior.at < FrameSender.SEND_ERROR_LOG_GAP_MS) {
+                prior.unlogged++;
+                continue;
             }
-            this.prevSendBatch = undefined;
+            const more = prior?.unlogged ? ` (${prior.unlogged} more since the last line)` : '';
+            this.sendErrorLog.set(s.sender.address, { at: now, unlogged: 0 });
+            this.emitWarning?.(`Send error for ${s.sender.address}: ${s.err.message}${more}`);
         }
+        this.prevSendBatch = undefined;
     }
 
     close() {
