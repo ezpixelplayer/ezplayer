@@ -1,0 +1,13 @@
+{
+    "id": "decorate-the-tree",
+    "name": "Decorate the Tree",
+    "version": "1",
+    "description": "Visitors hang and recolour ornaments on a tree from their phone and see it light up on your display. The game is built into the player; this app is its entry on the Apps card",
+    "icon": "🎄",
+    "runtime": "node",
+    "start": ["decorate-the-tree.mjs"],
+    "page": "page/",
+    "inputs": [],
+    "platforms": ["win32", "darwin", "linux"],
+    "events": { "perMinute": 600, "perClientPerSecond": 10 }
+}

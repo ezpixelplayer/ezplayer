@@ -53,10 +53,20 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
   .pill { flex: none; border: 2px solid var(--line); border-radius: 12px; background: var(--panel2); padding: 10px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .pill.go { border-color: var(--accent); color: var(--accent); }
 
-  #pop { display: none; position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; padding: 12px; z-index: 5; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
-  #pop.open { display: block; }
-  #pop h2 { margin: 0 0 8px; font-size: 14px; color: var(--accent); }
-  #pop .row { justify-content: space-between; }
+  #stage { position: relative; }
+  #pal { display: none; position: absolute; z-index: 5; padding: 8px 10px 10px; background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.55); }
+  #pal.open { display: block; }
+  #pal h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+  #pal { text-align: center; }
+  #palDot { position: relative; display: block; width: 44px; height: 44px; margin: 0 auto; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--bg), 0 2px 8px rgba(0,0,0,.5); cursor: pointer; overflow: hidden; }
+  #palIn { position: absolute; inset: -10px; width: calc(100% + 20px); height: calc(100% + 20px); opacity: 0; cursor: pointer; border: 0; padding: 0; }
+  #pal .hint { margin-top: 6px; font-size: 10px; color: var(--dim); }
+  #pal::after { content: ''; position: absolute; top: var(--ay, 50%); width: 12px; height: 12px; margin-top: -6px; background: var(--panel); transform: rotate(45deg); }
+  #pal.out::after { display: none; }
+  #lead { display: none; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+  #pal.right::after { left: -7px; border-left: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+  #pal.left::after { right: -7px; border-right: 1px solid var(--accent); border-top: 1px solid var(--accent); }
+  .tsel { stroke: #fff !important; stroke-opacity: 1 !important; stroke-dasharray: 6 4; }
 
   .rm { cursor: pointer; }
   .deco { cursor: grab; }
@@ -80,14 +90,15 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
 <div id="stage">
   <svg id="tree" viewBox="0 0 300 400" aria-label="The tree">
     <polygon id="treeShape" points="150,40 270,350 30,350" stroke="#ffc83a" stroke-opacity="0.6" stroke-width="1.5"/>
-    <rect x="130" y="350" width="40" height="40" fill="#603818"/>
+    <rect id="trunk" x="130" y="350" width="40" height="40" fill="#603818"/>
     <g id="topper" transform="translate(150 34) scale(20)" style="filter: drop-shadow(0 0 5px #ffd23a)"></g>
     <g id="layer"></g>
   </svg>
+  <svg id="lead"><line id="leadLine" stroke="#ffc83a" stroke-width="2" stroke-linecap="round"/><circle id="leadDot" r="3.5" fill="#ffc83a"/></svg>
+  <div id="pal"><h2 id="palTitle"></h2><label id="palDot" title="Pick a colour"><input type="color" id="palIn" aria-label="Pick a colour"></label><div class="hint">Tap to pick</div></div>
 </div>
 
 <div id="dock">
-  <div id="pop"><h2>Tree colour</h2><div class="row" id="treeColors"></div></div>
   <div class="row" id="colors"></div>
   <div class="row">
     <div id="tile" title="Drag me onto the tree"></div>
@@ -98,7 +109,6 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     <div class="seg" id="glows"></div>
   </div>
   <div class="row">
-    <button class="pill" id="treeBtn">&#127876; Tree colour</button>
     <button class="pill go" id="done" style="display:none">&#10004; Done</button>
   </div>
 </div>
@@ -228,7 +238,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     $('done').style.display = selected !== null ? '' : 'none';
     $('tile').innerHTML = svgOf(pick);
     swatches($('colors'), COLORS, pick.color, function (c) { change({ color: c }); });
-    swatches($('treeColors'), TREE_COLORS, game.treeColor, function (c) { send({ type: 'treeColor', color: c }); $('pop').className = ''; });
+    renderPalette();
     var shapes = $('shapes');
     shapes.replaceChildren();
     SHAPES.forEach(function (s) {
@@ -241,6 +251,58 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     segment($('sizes'), SIZES, pick.size, function (v) { change({ size: v }); });
     segment($('glows'), GLOWS, pick.glow, function (v) { change({ glow: v }); });
   }
+
+  // ---- Contextual colour palette: beside the selected prop, or beside the tree ----
+  function renderPalette() {
+    var pal = $('pal');
+    var d = selected !== null ? game.decorations.filter(function (o) { return o.id === selected; })[0] : null;
+    if (d && !dragging) {
+      $('palTitle').textContent = 'Prop colour';
+      setPal(pick.color, function (c) { change({ color: c }); });
+      placePalette(d.x * 300, d.y * 400, RADIUS[d.size] || 24, 'left');
+    } else if (!dragging) { // nothing selected: the tree's own palette
+      $('palTitle').textContent = 'Tree colour';
+      setPal(game.treeColor, function (c) { send({ type: 'treeColor', color: c }); }, function (c) { $('treeShape').setAttribute('fill', c); });
+      placePalette(172, 100, 0, 'right');
+    } else pal.className = '';
+    if (!d || dragging) $('lead').style.display = 'none';
+    $('treeShape').setAttribute('class', !d && !dragging && game.phase !== 'off' ? 'tsel' : '');
+  }
+  // One colour circle showing the current colour; tapping it opens the full colour picker.
+  var palApply = null, palLive = null, palOpen = false;
+  function setPal(color, onSet, onLive) {
+    palApply = onSet; palLive = onLive || null;
+    if (!palOpen) { $('palIn').value = color; $('palDot').style.background = color; }
+  }
+  $('palIn').addEventListener('focus', function () { palOpen = true; });
+  $('palIn').addEventListener('input', function (e) {
+    $('palDot').style.background = e.target.value;
+    if (palLive) palLive(e.target.value);
+  });
+  $('palIn').addEventListener('change', function (e) {
+    palOpen = false;
+    if (palApply) palApply(e.target.value);
+  });
+  $('palIn').addEventListener('blur', function () { palOpen = false; });
+
+  // Both palettes are the same card in a top corner of the stage (prop: left, tree: right), joined to their object by a line.
+  function placePalette(ax, ay, pad, side) {
+    var pal = $('pal'), st = $('stage').getBoundingClientRect(), ctm = svgEl.getScreenCTM();
+    if (!ctm) return;
+    pal.className = 'open out';
+    var s = ctm.a, w = pal.offsetWidth, h = pal.offsetHeight;
+    var left = side === 'left' ? 8 : st.width - 8 - w;
+    pal.style.left = left + 'px'; pal.style.top = '8px';
+    var cx = ctm.a * ax + ctm.e - st.left, cy = ctm.d * ay + ctm.f - st.top;
+    var x1 = side === 'left' ? left + w : left, y1 = 8 + h / 2;
+    var dx = cx - x1, dy = cy - y1, len = Math.hypot(dx, dy) || 1, rr = pad * s;
+    var ex = cx - (dx / len) * rr, ey = cy - (dy / len) * rr;
+    var ln = $('leadLine'), dot = $('leadDot');
+    ln.setAttribute('x1', x1); ln.setAttribute('y1', y1); ln.setAttribute('x2', ex); ln.setAttribute('y2', ey);
+    dot.setAttribute('cx', ex); dot.setAttribute('cy', ey);
+    $('lead').style.display = 'block';
+  }
+  window.addEventListener('resize', renderPalette);
 
   // ---- The tree ----
   var layer = $('layer');
@@ -256,7 +318,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
   function clampTo(v, hi) { return Math.min(hi, Math.max(0, v)); }
 
   function renderTree() {
-    $('treeShape').setAttribute('fill', game.treeColor);
+    if (!palOpen) $('treeShape').setAttribute('fill', game.treeColor);
     if (dragging) return;
     layer.replaceChildren();
     game.decorations.forEach(function (d) {
@@ -291,6 +353,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
       g.addEventListener('pointerdown', function (e) { startMove(e, g, d); });
       layer.appendChild(g);
     });
+    renderPalette();
     var n = game.decorations.length;
     var b = $('banner');
     b.className = game.phase === 'off' ? 'alert' : '';
@@ -307,6 +370,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     var start = toTree(e.clientX, e.clientY);
     var moved = false, pos = { x: d.x * 300, y: d.y * 400 };
     dragging = true;
+    renderPalette();
     g.setPointerCapture(e.pointerId);
     function move(ev) {
       var p = toTree(ev.clientX, ev.clientY);
@@ -343,7 +407,6 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
 
   // Tapping empty tree: finish editing, or hang the picked decoration there.
   svgEl.addEventListener('pointerup', function (e) {
-    $('pop').className = '';
     if (ignoreUp) { ignoreUp = false; return; }
     if (e.target.closest && e.target.closest('.deco')) return;
     if (selected !== null) { selected = null; renderControls(); renderTree(); return; }
@@ -376,7 +439,6 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     tile.addEventListener('pointercancel', drop);
   });
 
-  $('treeBtn').onclick = function () { $('pop').className = $('pop').className ? '' : 'open'; };
   $('done').onclick = function () { selected = null; renderControls(); renderTree(); };
   $('clear').onclick = function () {
     if (confirm('Remove every decoration and reset the tree colour?')) { selected = null; send({ type: 'clear' }); renderControls(); }
