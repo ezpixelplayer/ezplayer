@@ -4,8 +4,6 @@ import { useSelector } from 'react-redux';
 import {
     AppsSettings,
     APPS_SETTINGS_SECTION_KEY,
-    DecorateTreeSettings,
-    DECORATE_TREE_SETTINGS_SECTION_KEY,
     AudioSettings,
     BrightnessSettings,
     CloudPage,
@@ -45,7 +43,6 @@ import type { MenuRoute, RootState, SettingsSection } from '@ezplayer/player-ui-
 
 import TableChartTwoToneIcon from '@mui/icons-material/TableChartTwoTone';
 import AppsIcon from '@mui/icons-material/Apps';
-import ParkIcon from '@mui/icons-material/Park';
 import PlayArrow from '@mui/icons-material/PlayArrow';
 import InfoRounded from '@mui/icons-material/InfoRounded';
 import ListTwoToneIcon from '@mui/icons-material/ListTwoTone';
@@ -184,13 +181,6 @@ const EmbeddedSettingsPage = () => {
             label: 'Apps',
             icon: <AppsIcon sx={{ fontSize: 56 }} />,
             content: <AppsSettings />,
-        },
-        {
-            key: DECORATE_TREE_SETTINGS_SECTION_KEY,
-            label: 'Decorate Tree',
-            icon: <ParkIcon sx={{ fontSize: 56 }} />,
-            title: 'Decorate the Tree',
-            content: <DecorateTreeSettings />,
         },
         // Present only when available.
         shellSection,
