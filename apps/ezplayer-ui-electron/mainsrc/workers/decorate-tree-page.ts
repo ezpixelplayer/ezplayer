@@ -58,8 +58,11 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
   #pal.open { display: block; }
   #pal h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
   #pal { text-align: center; }
-  #palDot { position: relative; display: block; width: 44px; height: 44px; margin: 0 auto; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--bg), 0 2px 8px rgba(0,0,0,.5); cursor: pointer; overflow: hidden; }
-  #palIn { position: absolute; inset: -10px; width: calc(100% + 20px); height: calc(100% + 20px); opacity: 0; cursor: pointer; border: 0; padding: 0; }
+  #palDot { display: block; width: 44px; height: 44px; margin: 0 auto; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--bg), 0 2px 8px rgba(0,0,0,.5); cursor: pointer; }
+  #palGrid { display: none; margin-top: 8px; grid-template-columns: repeat(6, 24px); gap: 5px; padding: 6px; background: #eef0ee; border-radius: 6px; }
+  #pal.grid #palGrid { display: grid; }
+  .pc { width: 24px; height: 24px; padding: 0; border: 1px solid #fff; border-right-color: #7c7c7c; border-bottom-color: #7c7c7c; box-shadow: 1px 1px 0 #3a3a3a; cursor: pointer; }
+  .pc.on { outline: 2px solid #000; outline-offset: 1px; }
   #pal .hint { margin-top: 6px; font-size: 10px; color: var(--dim); }
   #pal::after { content: ''; position: absolute; top: var(--ay, 50%); width: 12px; height: 12px; margin-top: -6px; background: var(--panel); transform: rotate(45deg); }
   #pal.out::after { display: none; }
@@ -68,7 +71,8 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
   #pal.left::after { right: -7px; border-right: 1px solid var(--accent); border-top: 1px solid var(--accent); }
   .tsel { stroke: #fff !important; stroke-opacity: 1 !important; stroke-dasharray: 6 4; }
 
-  .rm { cursor: pointer; }
+  .rm { cursor: pointer; display: none; }
+  .sel .rm { display: block; }
   .deco { cursor: grab; }
   .sel .ring { display: block; }
   .ring { display: none; fill: none; stroke: #fff; stroke-width: 0.1; stroke-dasharray: 0.25 0.2; }
@@ -95,7 +99,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     <g id="layer"></g>
   </svg>
   <svg id="lead"><line id="leadLine" stroke="#ffc83a" stroke-width="2" stroke-linecap="round"/><circle id="leadDot" r="3.5" fill="#ffc83a"/></svg>
-  <div id="pal"><h2 id="palTitle"></h2><label id="palDot" title="Pick a colour"><input type="color" id="palIn" aria-label="Pick a colour"></label><div class="hint">Tap to pick</div></div>
+  <div id="pal"><h2 id="palTitle"></h2><button type="button" id="palDot" title="Pick a colour" aria-label="Pick a colour"></button><div id="palGrid" role="listbox" aria-label="Colours"></div></div>
 </div>
 
 <div id="dock">
@@ -130,6 +134,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
 
   var game = { phase: 'off', enabled: false, treeColor: '#1f9d4a', decorations: [], max: 40, message: 'Connecting...' };
   var pick = { shape: 'present', color: '#ff2a2a', size: 'medium', glow: 'none' };
+  var palGridOpen = false, palKey = null; // is the colour grid showing, and for which object
   var selected = null; // id of the ornament being edited, if any
   var dragging = false;
   var removed = {}; // ids removed here and not yet confirmed by the player
@@ -256,6 +261,8 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
   function renderPalette() {
     var pal = $('pal');
     var d = selected !== null ? game.decorations.filter(function (o) { return o.id === selected; })[0] : null;
+    var key = d ? d.id : 'tree';
+    if (key !== palKey) { palKey = key; palGridOpen = false; }
     if (d && !dragging) {
       $('palTitle').textContent = 'Prop colour';
       setPal(pick.color, function (c) { change({ color: c }); });
@@ -265,31 +272,51 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
       setPal(game.treeColor, function (c) { send({ type: 'treeColor', color: c }); }, function (c) { $('treeShape').setAttribute('fill', c); });
       placePalette(172, 100, 0, 'right');
     } else pal.className = '';
-    if (!d || dragging) $('lead').style.display = 'none';
+    if (pal.className === '') $('lead').style.display = 'none';
     $('treeShape').setAttribute('class', !d && !dragging && game.phase !== 'off' ? 'tsel' : '');
   }
-  // One colour circle showing the current colour; tapping it opens the full colour picker.
-  var palApply = null, palLive = null, palOpen = false;
-  function setPal(color, onSet, onLive) {
-    palApply = onSet; palLive = onLive || null;
-    if (!palOpen) { $('palIn').value = color; $('palDot').style.background = color; }
+  // A fixed grid of colours: tap one to use it.
+  var PALETTE = [
+    '#000000', '#400a00', '#7a0f00', '#7b4136', '#ff2200', '#f98577',
+    '#808000', '#7f4000', '#ff8c00', '#ff8c40', '#ffff00', '#ffff80',
+    '#808040', '#004000', '#008000', '#40ff00', '#80ff00', '#80ff80',
+    '#808080', '#004040', '#008040', '#208080', '#40ff40', '#40ff80',
+    '#408080', '#000080', '#2020ff', '#104080', '#40ffff', '#80ffff',
+    '#c0c0c0', '#000040', '#1010a0', '#8080ff', '#2080c0', '#2f80ff',
+    '#400040', '#400030', '#801080', '#800040', '#8080c0', '#ff80c0',
+    '#ffffff', '#400080', '#8020ff', '#ff2080', '#ff40ff', '#ff80ff'
+  ];
+  var palApply = null, palLive = null, palCur = '';
+  (function () {
+    var grid = $('palGrid');
+    PALETTE.forEach(function (c) {
+      var b = document.createElement('button');
+      b.className = 'pc'; b.type = 'button'; b.dataset.c = c;
+      b.style.background = c; b.setAttribute('aria-label', c);
+      b.onclick = function () {
+        palCur = c; markPal();
+        if (palLive) palLive(c);
+        if (palApply) palApply(c);
+        palGridOpen = false; renderPalette(); // the grid closes once a colour is chosen
+      };
+      grid.appendChild(b);
+    });
+  })();
+  $('palDot').onclick = function () { palGridOpen = !palGridOpen; renderPalette(); };
+  function markPal() {
+    var kids = $('palGrid').children;
+    for (var k = 0; k < kids.length; k++) kids[k].classList.toggle('on', kids[k].dataset.c === palCur.toLowerCase());
   }
-  $('palIn').addEventListener('focus', function () { palOpen = true; });
-  $('palIn').addEventListener('input', function (e) {
-    $('palDot').style.background = e.target.value;
-    if (palLive) palLive(e.target.value);
-  });
-  $('palIn').addEventListener('change', function (e) {
-    palOpen = false;
-    if (palApply) palApply(e.target.value);
-  });
-  $('palIn').addEventListener('blur', function () { palOpen = false; });
+  function setPal(color, onSet, onLive) {
+    palApply = onSet; palLive = onLive || null; palCur = color; markPal();
+    $('palDot').style.background = color;
+  }
 
   // Both palettes are the same card in a top corner of the stage (prop: left, tree: right), joined to their object by a line.
   function placePalette(ax, ay, pad, side) {
     var pal = $('pal'), st = $('stage').getBoundingClientRect(), ctm = svgEl.getScreenCTM();
     if (!ctm) return;
-    pal.className = 'open out';
+    pal.className = 'open out' + (palGridOpen ? ' grid' : '');
     var s = ctm.a, w = pal.offsetWidth, h = pal.offsetHeight;
     var left = side === 'left' ? 8 : st.width - 8 - w;
     pal.style.left = left + 'px'; pal.style.top = '8px';
@@ -318,7 +345,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
   function clampTo(v, hi) { return Math.min(hi, Math.max(0, v)); }
 
   function renderTree() {
-    if (!palOpen) $('treeShape').setAttribute('fill', game.treeColor);
+    $('treeShape').setAttribute('fill', game.treeColor);
     if (dragging) return;
     layer.replaceChildren();
     game.decorations.forEach(function (d) {
@@ -360,7 +387,7 @@ export const DECORATE_TREE_PAGE = String.raw`<!doctype html>
     if (game.phase === 'off') b.textContent = game.message || 'Decorate the Tree is switched off.';
     else if (selected !== null) { b.textContent = 'Editing: change colour, shape or size below, or drag it.'; b.className = 'edit'; }
     else if (game.message) b.textContent = game.message;
-    else if (n >= game.max) { b.textContent = 'The tree is full (' + game.max + '). Remove one with its ✕ to add more.'; b.className = 'alert'; }
+    else if (n >= game.max) { b.textContent = 'The tree is full (' + game.max + '). Select one and tap its ✕ to remove it and add more.'; b.className = 'alert'; }
     else b.textContent = n ? 'Tap the tree to add. Tap a decoration to edit it.' : 'Tap the tree to hang your first decoration!';
   }
 

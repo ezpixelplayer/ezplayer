@@ -257,8 +257,24 @@ export class Tree {
         return { treeColor: this.color, decorations: this.decorations, nextId: this.nextId };
     }
 
+    /** Paint just the star, filling a w x h grid (for a model of its own). */
+    renderStar(out: Uint8Array, w: number, h: number): void {
+        out.fill(0);
+        const color = hexToRgb(TOPPER.color);
+        for (let py = 0; py < h; py++) {
+            for (let px = 0; px < w; px++) {
+                const c = SHAPES.star(((px + 0.5) / w) * 2 - 1, ((py + 0.5) / h) * 2 - 1, color);
+                if (!c) continue;
+                const i = (py * w + px) * 3;
+                out[i] = c[0];
+                out[i + 1] = c[1];
+                out[i + 2] = c[2];
+            }
+        }
+    }
+
     /** Paint the tree (top row first) into an RGB payload for a w x h grid. */
-    render(out: Uint8Array, w: number, h: number, tMs: number): void {
+    render(out: Uint8Array, w: number, h: number, tMs: number, withTopper = true): void {
         out.fill(0);
         const tree = hexToRgb(this.color).map((c) => c * TREE_BRIGHTNESS) as Rgb;
         const set = (px: number, py: number, c: Rgb, k = 1) => {
@@ -275,7 +291,7 @@ export class Tree {
                 else if (x >= TRUNK.x0 && x <= TRUNK.x1 && y >= TRUNK.y0 && y <= TRUNK.y1) set(px, py, TRUNK_COLOR);
             }
         }
-        for (const d of [TOPPER, ...this.decorations]) {
+        for (const d of withTopper ? [TOPPER, ...this.decorations] : this.decorations) {
             const r = d === TOPPER ? TOPPER_RADIUS : ORNAMENT_RADIUS[d.size];
             const cx = d.x * VW;
             const cy = d.y * VH;
@@ -307,13 +323,15 @@ export interface DecorateConfig {
     /** Off by default: the game does nothing, and never touches the matrix, until the owner turns it on. */
     enabled: boolean;
     model: string;
+    /** Optional: a model of its own for the star. Empty keeps the star on top of the tree. */
+    starModel: string;
     fps: number;
     /** Minutes without a change before the model goes back to the show; 0 keeps the tree lit. */
     idleMinutes: number;
     maxDecorations: number;
 }
 
-const DEFAULT_CONFIG: DecorateConfig = { enabled: false, model: '', fps: 15, idleMinutes: 15, maxDecorations: 40 };
+const DEFAULT_CONFIG: DecorateConfig = { enabled: false, model: '', starModel: '', fps: 15, idleMinutes: 15, maxDecorations: 40 };
 
 const num = (v: unknown, lo: number, hi: number, dflt: number): number => {
     const n = Number(v);
@@ -324,6 +342,7 @@ function cleanConfig(c: Partial<DecorateConfig> | undefined, base: DecorateConfi
     return {
         enabled: typeof c?.enabled === 'boolean' ? c.enabled : base.enabled,
         model: typeof c?.model === 'string' ? c.model.trim() : base.model,
+        starModel: typeof c?.starModel === 'string' ? c.starModel.trim() : base.starModel,
         fps: Math.round(num(c?.fps ?? base.fps, 5, 30, base.fps)),
         idleMinutes: Math.round(num(c?.idleMinutes ?? base.idleMinutes, 0, 240, base.idleMinutes)),
         maxDecorations: Math.round(num(c?.maxDecorations ?? base.maxDecorations, 5, 100, base.maxDecorations)),
@@ -358,7 +377,12 @@ export class DecorateTreeRuntime {
     private lease: OverlayLeaseInfo | undefined;
     private payload: Uint8Array | undefined;
     private seq = 1;
+    private starLease: OverlayLeaseInfo | undefined;
+    private starPayload: Uint8Array | undefined;
+    private starSeq = 1;
+    private lastStarTry = 0;
     private leaseError = '';
+    private starError = '';
     private lastLeaseTry = 0;
     private dirtySave = false;
     private timer: NodeJS.Timeout | undefined;
@@ -458,7 +482,9 @@ export class DecorateTreeRuntime {
                   ? 'Not set up yet: the owner needs to pick a model in Settings.'
                   : this.leaseError && this.lightsOn && !this.lease
                     ? this.leaseError
-                    : !this.lightsOn && this.tree.decorations.length
+                    : this.starError && this.lightsOn && this.starModelInUse() && !this.starLease
+                      ? this.starError
+                      : !this.lightsOn && this.tree.decorations.length
                       ? 'The lights are resting. Add or change something to light the tree again.'
                       : '',
             config: c,
@@ -492,6 +518,7 @@ export class DecorateTreeRuntime {
             this.lastActivity = Date.now();
         }
         this.lastLeaseTry = 0;
+        this.lastStarTry = 0;
         this.save();
         return this.status();
     }
@@ -503,6 +530,47 @@ export class DecorateTreeRuntime {
         this.lease = undefined;
         this.payload = undefined;
         if (l) await this.deps.overlay({ op: 'close', id: l.id, token: l.token }).catch(() => undefined);
+        await this.releaseStarLease();
+    }
+
+    private async releaseStarLease(): Promise<void> {
+        const l = this.starLease;
+        this.starLease = undefined;
+        this.starPayload = undefined;
+        if (l) await this.deps.overlay({ op: 'close', id: l.id, token: l.token }).catch(() => undefined);
+    }
+
+    /** The star's own model, when one is chosen and it is not the tree's model. */
+    private starModelInUse(): string {
+        const c = this.config;
+        return c.starModel && c.starModel !== c.model ? c.starModel : '';
+    }
+
+    private async openStarLease(): Promise<void> {
+        const model = this.starModelInUse();
+        const targets = await this.deps.overlay({ op: 'targets' });
+        if (!targets.ok || !('targets' in targets)) throw new Error(targets.ok ? 'no targets' : targets.error);
+        const target = targets.targets.find((t) => t.model === model);
+        if (!target || !target.width || !target.height) {
+            throw new Error(`"${model}" is not a model that can take an overlay`);
+        }
+        const res = await this.deps.overlay({
+            op: 'open',
+            request: {
+                name: 'Decorate the Tree (star)',
+                mode: 'exclusive',
+                model: target.model,
+                format: 'grid',
+                width: target.width,
+                height: target.height,
+                blend: 'replace',
+                ttlMs: 10_000,
+            },
+        });
+        if (!res.ok || !('lease' in res)) throw new Error(res.ok ? 'no lease' : res.error);
+        this.starLease = res.lease;
+        this.starPayload = new Uint8Array(res.lease.frameBytes);
+        this.starSeq = 1;
     }
 
     private async openLease(): Promise<void> {
@@ -551,7 +619,7 @@ export class DecorateTreeRuntime {
             }
         }
         if (this.lease && this.payload) {
-            this.tree.render(this.payload, this.lease.width, this.lease.height, now);
+            this.tree.render(this.payload, this.lease.width, this.lease.height, now, !this.starLease);
             const res = await this.deps.overlay({
                 op: 'frame',
                 id: this.lease.id,
@@ -561,6 +629,31 @@ export class DecorateTreeRuntime {
             });
             // The lease is gone (expired, or the show was reloaded); open a fresh one next time.
             if (!res.ok) this.lease = undefined;
+        }
+
+        // The star's own model, if one is chosen: lit and released along with the tree.
+        const starModel = this.starModelInUse();
+        const starLit = lit && starModel !== '';
+        if (this.starLease && (!starLit || this.starLease.model !== starModel)) await this.releaseStarLease();
+        if (starLit && !this.starLease && now - this.lastStarTry > 5000) {
+            this.lastStarTry = now;
+            try {
+                await this.openStarLease();
+                this.starError = '';
+            } catch (e) {
+                this.starError = `Could not light the star: ${(e as Error).message}`;
+            }
+        }
+        if (this.starLease && this.starPayload) {
+            this.tree.renderStar(this.starPayload, this.starLease.width, this.starLease.height);
+            const res = await this.deps.overlay({
+                op: 'frame',
+                id: this.starLease.id,
+                token: this.starLease.token,
+                seq: this.starSeq++,
+                data: this.starPayload,
+            });
+            if (!res.ok) this.starLease = undefined;
         }
         if (this.dirtySave) this.save();
     }

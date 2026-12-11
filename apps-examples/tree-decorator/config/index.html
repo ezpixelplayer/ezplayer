@@ -28,6 +28,8 @@
 
 <label for="model">Model to light up</label>
 <select id="model"><option value="">None</option></select>
+<label for="starModel">Model for the star (optional)</label>
+<select id="starModel"><option value="">None (star stays on top of the tree)</option></select>
 <div class="grid">
   <div><label for="fps">Frame rate (fps)</label><input type="number" id="fps" min="5" max="30"></div>
   <div><label for="idle">Idle time (min)</label><input type="number" id="idle" min="0" max="240"></div>
@@ -53,12 +55,15 @@
     el('fps').value = c.fps; el('idle').value = c.idleMinutes; el('max').value = c.maxDecorations;
     if (c.model && ![...el('model').options].some((o) => o.value === c.model)) el('model').add(new Option(c.model + ' (not found)', c.model));
     el('model').value = c.model;
+    const sm = c.starModel || '';
+    if (sm && ![...el('starModel').options].some((o) => o.value === sm)) el('starModel').add(new Option(sm + ' (not found)', sm));
+    el('starModel').value = sm;
   }
   async function put(patch, done) {
     try { show(await api('/config', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }), true); note(done, 'ok'); }
     catch (e) { note(e.message, 'bad'); }
   }
-  const form = () => ({ model: el('model').value, fps: Number(el('fps').value), idleMinutes: Number(el('idle').value), maxDecorations: Number(el('max').value) });
+  const form = () => ({ model: el('model').value, starModel: el('starModel').value, fps: Number(el('fps').value), idleMinutes: Number(el('idle').value), maxDecorations: Number(el('max').value) });
 
   el('save').onclick = () => {
     put(form(), 'Saved.');
@@ -70,6 +75,9 @@
       (t.targets || []).filter((x) => (x.width || 0) >= 3 && (x.height || 0) >= 5)
         .sort((a, b) => a.model.localeCompare(b.model, undefined, { sensitivity: 'base' }))
         .forEach((x) => el('model').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
+      (t.targets || []).filter((x) => (x.width || 0) >= 1 && (x.height || 0) >= 1)
+        .sort((a, b) => a.model.localeCompare(b.model, undefined, { sensitivity: 'base' }))
+        .forEach((x) => el('starModel').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
     } catch (e) { /* the list stays empty until the player answers */ }
     try { show(await api(''), true); } catch (e) { note('Could not reach the player: ' + e.message, 'bad'); }
     setInterval(() => api('').then((s) => show(s, false)).catch(() => {}), 3000);
