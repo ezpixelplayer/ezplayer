@@ -685,7 +685,7 @@ const InstalledAppsSection: React.FC<{ state: AppsState; busy: string | null; co
     </Box>
 );
 
-// -- add apps -------------------------------------------------------------------------
+// -- install apps -------------------------------------------------------------------------
 
 const AddAppsSection: React.FC<{ state: AppsState; busy: string | null; command: Command }> = ({
     state,
@@ -701,7 +701,7 @@ const AddAppsSection: React.FC<{ state: AppsState; busy: string | null; command:
 
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Typography variant="h6">Add apps</Typography>
+            <Typography variant="h6">Install apps</Typography>
             <Stack spacing={1.5}>
                 <Paper
                     variant="outlined"

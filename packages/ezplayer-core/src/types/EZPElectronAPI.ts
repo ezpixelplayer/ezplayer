@@ -155,6 +155,9 @@ export interface EZPElectronAPI {
     // Open URL in system web browser
     openExternal: (url: string) => void;
 
+    // Open an http(s) URL in a window of the player's own Chromium instead of the system browser
+    openAppWindow: (url: string) => Promise<void>;
+
     // Cloud config: persisted in show-folder JSON, mutated through main.
     getCloudConfig: () => Promise<CloudConfig>;
     onCloudConfigUpdated: (callback: (data: CloudConfig) => void) => void;

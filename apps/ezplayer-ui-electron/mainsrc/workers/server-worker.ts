@@ -110,6 +110,7 @@ import {
     registerAppsRoutes,
     type AppsApiDeps,
 } from './apps-api.js';
+import { DecorateTreeRuntime, registerDecorateRoutes } from './decorate-tree.js';
 import { ViewObject, LayoutSettings, type MhFixtureInfo } from './playbacktypes.js';
 import { trustSystemCAs } from '../trustSystemCAs.js';
 import { throwLater } from '../faultinject.js';
@@ -267,6 +268,11 @@ const appsDeps: AppsApiDeps = {
     setState: (key, value) => wsBroadcaster.set(key, value),
 };
 const appsRuntime = new AppsRuntime(appsDeps);
+// Decorate the Tree, the game built into the player: paints an overlay lease while visitors decorate.
+const decorateTree = new DecorateTreeRuntime({
+    overlay: (cmd) => rpc.call('overlayCommand', cmd),
+    getShowFolder: () => wsBroadcaster.get('showFolder') as string | undefined,
+});
 // Visitor requests per instance reach the usage ledger in main every few seconds.
 setInterval(() => {
     const traffic = appsRuntime.takeTraffic();
@@ -3048,6 +3054,9 @@ async function startServer(config: ServerWorkerData) {
     registerSceneWriteRoutes(scanRouter, sceneObjects);
     // Player apps: owner commands, instance events/status/documents, show inputs. Web app only.
     registerAppsRoutes(scanRouter, appsRuntime, appsDeps);
+    // Decorate the Tree: the visitor page at /decorate/, its events and the owner's settings. Web app only.
+    registerDecorateRoutes(scanRouter, decorateTree);
+    decorateTree.start();
     // Test + Tweak: the show's tweak document (per-model output trims, wiring
     // overrides, test groups, saved patterns) and the running test pattern.
     // Web app only: these change what the lights do.
