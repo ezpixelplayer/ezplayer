@@ -10,7 +10,6 @@ import {
     DialogActions,
     DialogContent,
     DialogTitle,
-    Divider,
     FormControl,
     FormControlLabel,
     IconButton,
@@ -96,6 +95,80 @@ type Command = (cmd: AppsCommand, label?: string) => Promise<void>;
  * State comes from `GET /api/ezp/apps` and changes go through `POST /api/ezp/apps/command`,
  * so the same card works in the desktop app, on the LAN page and through the cloud.
  */
+const OPEN_KEY = 'ezp.apps.openSections';
+
+function loadOpen(): Record<string, boolean> {
+    try {
+        return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}') as Record<string, boolean>;
+    } catch {
+        return {};
+    }
+}
+
+/** A titled card whose body folds away. The open/closed choice is remembered per section on this device. */
+const CollapsibleSection: React.FC<{
+    id: string;
+    title: string;
+    /** A short line or count shown beside the title, so a closed section still says something. */
+    summary?: React.ReactNode;
+    defaultOpen?: boolean;
+    /** False for a short section: the card keeps its title but is always open. */
+    collapsible?: boolean;
+    children: React.ReactNode;
+}> = ({ id, title, summary, defaultOpen = false, collapsible = true, children }) => {
+    const [stored, setOpen] = useState<boolean>(() => loadOpen()[id] ?? defaultOpen);
+    const open = !collapsible || stored;
+    const toggle = () => {
+        if (!collapsible) return;
+        const next = !open;
+        setOpen(next);
+        try {
+            localStorage.setItem(OPEN_KEY, JSON.stringify({ ...loadOpen(), [id]: next }));
+        } catch {
+            /* the choice just is not remembered */
+        }
+    };
+    return (
+        <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
+            <Box
+                role={collapsible ? 'button' : undefined}
+                tabIndex={collapsible ? 0 : undefined}
+                aria-expanded={collapsible ? open : undefined}
+                onClick={toggle}
+                onKeyDown={(e: React.KeyboardEvent) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggle();
+                    }
+                }}
+                sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 1,
+                    px: 2,
+                    py: 1,
+                    cursor: collapsible ? 'pointer' : 'default',
+                    userSelect: 'none',
+                }}
+            >
+                <Typography variant="h6" sx={{ flex: 'none' }}>
+                    {title}
+                </Typography>
+                {summary != null && (
+                    <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
+                        {summary}
+                    </Typography>
+                )}
+                {summary == null && <Box sx={{ flex: 1 }} />}
+                {collapsible && (open ? <ExpandLessIcon /> : <ExpandMoreIcon />)}
+            </Box>
+            <Collapse in={open} unmountOnExit>
+                <Box sx={{ px: 2, pb: 2 }}>{children}</Box>
+            </Collapse>
+        </Paper>
+    );
+};
+
 export const AppsSettings: React.FC = () => {
     const { url } = useFrameServerUrl();
     const [state, setState] = useState<AppsState>(EMPTY);
@@ -158,26 +231,45 @@ export const AppsSettings: React.FC = () => {
     }
 
     return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             {error && (
                 <Alert severity="error" onClose={() => setError(null)}>
                     {error}
                 </Alert>
             )}
 
-            <InstancesSection state={state} appsById={appsById} busy={busy} playerUrl={url ?? ''} command={command} />
-            <Divider />
-            <AvailabilitySection state={state} busy={busy} command={command} />
-            <Divider />
-            <InstalledAppsSection state={state} busy={busy} command={command} />
-            <Divider />
-            <AddAppsSection state={state} busy={busy} command={command} />
-            <Divider />
-            <InputsSection state={state} busy={busy} playerUrl={url ?? ''} command={command} />
-            <Divider />
-            <RuntimeSection state={state} busy={busy} command={command} />
-            <Divider />
-            <UsageSection state={state} appsById={appsById} busy={busy} command={command} />
+            <CollapsibleSection
+                id="instances"
+                title="Instances"
+                defaultOpen
+                summary={plural(state.instances.length, 'instance')}
+            >
+                <InstancesSection
+                    state={state}
+                    appsById={appsById}
+                    busy={busy}
+                    playerUrl={url ?? ''}
+                    command={command}
+                />
+            </CollapsibleSection>
+            <CollapsibleSection id="installed" title="Installed apps" summary={plural(state.apps.length, 'app')}>
+                <InstalledAppsSection state={state} busy={busy} command={command} />
+            </CollapsibleSection>
+            <CollapsibleSection id="install" title="Install apps" summary="Examples, a folder, or a web address">
+                <AddAppsSection state={state} busy={busy} command={command} />
+            </CollapsibleSection>
+            <CollapsibleSection id="availability" title="Default availability schedule" collapsible={false}>
+                <AvailabilitySection state={state} busy={busy} command={command} />
+            </CollapsibleSection>
+            <CollapsibleSection id="inputs" title="Show inputs" collapsible={false}>
+                <InputsSection state={state} busy={busy} playerUrl={url ?? ''} command={command} />
+            </CollapsibleSection>
+            <CollapsibleSection id="usage" title="App activity">
+                <UsageSection state={state} appsById={appsById} busy={busy} command={command} />
+            </CollapsibleSection>
+            <CollapsibleSection id="runtimes" title="Runtimes" collapsible={false}>
+                <RuntimeSection state={state} busy={busy} command={command} />
+            </CollapsibleSection>
         </Box>
     );
 };
@@ -201,7 +293,7 @@ const InstancesSection: React.FC<{
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Typography variant="h6">Instances</Typography>
+                <Box />
                 <Button
                     variant="contained"
                     size="small"
@@ -533,7 +625,6 @@ const AvailabilitySection: React.FC<{ state: AppsState; busy: string | null; com
     command,
 }) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Typography variant="h6">Default Availability Schedule</Typography>
         <Typography color="text.secondary" variant="body2">
             When enabled instances run. Outside these time windows an instance is stopped and the show page does not
             list it. Each instance follows this schedule unless it has its own.
@@ -611,7 +702,7 @@ const InstalledAppsSection: React.FC<{ state: AppsState; busy: string | null; co
 }) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Typography variant="h6">Installed apps</Typography>
+            <Box />
             <Tooltip title="Re-read the apps folder">
                 <IconButton size="small" disabled={busy !== null} onClick={() => void command({ op: 'rescan' })}>
                     <RefreshIcon />
@@ -701,7 +792,6 @@ const AddAppsSection: React.FC<{ state: AppsState; busy: string | null; command:
 
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Typography variant="h6">Install apps</Typography>
             <Stack spacing={1.5}>
                 <Paper
                     variant="outlined"
@@ -892,7 +982,7 @@ const UsageSection: React.FC<{
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Typography variant="h6">App activity</Typography>
+                <Box />
                 {rows.length > 0 &&
                     (confirm ? (
                         <Box sx={{ display: 'flex', gap: 1 }}>
@@ -1129,7 +1219,6 @@ const InputsSection: React.FC<{ state: AppsState; busy: string | null; playerUrl
 
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Typography variant="h6">Show input events received recently</Typography>
             <Typography color="text.secondary" variant="body2">
                 Recent input events received (posted to <code>{inputsUrl(playerUrl)}</code>) are listed below. This
                 should help in diagnosing whether EZPlayer is receiving your input events. Once input events have been
@@ -1241,7 +1330,6 @@ const RuntimeSection: React.FC<{ state: AppsState; busy: string | null; command:
     };
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Typography variant="h6">Runtimes</Typography>
             <Typography color="text.secondary" variant="body2">
                 JavaScript apps run with the player's own Node. Python apps need Python 3 on this computer; the player
                 finds one on the PATH unless you point it at a particular one. A path is saved only after it answers as

@@ -25,6 +25,7 @@
 <body>
 <h1>&#127876; Tree Decorator</h1>
 <div class="stat" id="stat">Reading...</div>
+<p class="hint">Visitors play from this app's page. The tree is painted onto the model below while they decorate, and the show gets it back after the idle time.</p>
 
 <label for="model">Model to light up</label>
 <select id="model"><option value="">None</option></select>
@@ -43,47 +44,61 @@
 
 <script>
   const el = (id) => document.getElementById(id);
-  let base = '';
+  let app;
   const note = (t, c) => { el('note').textContent = t; el('note').className = c || ''; };
-  const api = (p, init) => fetch(base + '/api/ezp/decorate' + p, init).then((r) => { if (!r.ok) throw new Error(r.status + ' ' + r.statusText); return r.json(); });
 
-  function show(s, fillForm) {
+  function showStatus(s) {
+    if (!s || !Array.isArray(s.decorations)) { el('stat').textContent = 'Waiting for the app to start...'; return; }
     const n = s.decorations.length;
-    el('stat').textContent = ({ off: 'Off', lit: 'Live', resting: 'Idle' })[s.phase] + ' · ' + n + ' decoration' + (n === 1 ? '' : 's');
-    if (!fillForm) return;
-    const c = s.config;
-    el('fps').value = c.fps; el('idle').value = c.idleMinutes; el('max').value = c.maxDecorations;
-    if (c.model && ![...el('model').options].some((o) => o.value === c.model)) el('model').add(new Option(c.model + ' (not found)', c.model));
-    el('model').value = c.model;
-    const sm = c.starModel || '';
-    if (sm && ![...el('starModel').options].some((o) => o.value === sm)) el('starModel').add(new Option(sm + ' (not found)', sm));
-    el('starModel').value = sm;
+    el('stat').textContent = ({ off: 'Not set up', lit: 'Live', resting: 'Idle' })[s.phase] + ' · ' + n + ' decoration' + (n === 1 ? '' : 's');
   }
-  async function put(patch, done) {
-    try { show(await api('/config', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }), true); note(done, 'ok'); }
-    catch (e) { note(e.message, 'bad'); }
+  function addOption(sel, value) {
+    if (value && ![...sel.options].some((o) => o.value === value)) sel.add(new Option(value + ' (not found)', value));
+    sel.value = value || '';
   }
-  const form = () => ({ model: el('model').value, starModel: el('starModel').value, fps: Number(el('fps').value), idleMinutes: Number(el('idle').value), maxDecorations: Number(el('max').value) });
+  const form = () => ({
+    model: el('model').value,
+    starModel: el('starModel').value,
+    fps: Math.min(30, Math.max(5, Number(el('fps').value) || 15)),
+    idleMinutes: Math.min(240, Math.max(0, Number(el('idle').value) || 0)),
+    maxDecorations: Math.min(100, Math.max(5, Number(el('max').value) || 40)),
+  });
 
-  el('save').onclick = () => {
-    put(form(), 'Saved.');
-  };
-  async function init() {
-    try { const app = EZApp.connect(); await app.ready; base = app.apiBase || ''; } catch (e) { /* standalone: same origin */ }
+  el('save').onclick = async () => {
+    const body = form();
+    if (!body.model) { note('Pick a model first.', 'bad'); return; }
+    el('save').disabled = true;
     try {
-      const t = await fetch(base + '/api/ezp/overlays/targets').then((r) => r.json());
-      (t.targets || []).filter((x) => (x.width || 0) >= 3 && (x.height || 0) >= 5)
-        .sort((a, b) => a.model.localeCompare(b.model, undefined, { sensitivity: 'base' }))
-        .forEach((x) => el('model').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
-      (t.targets || []).filter((x) => (x.width || 0) >= 1 && (x.height || 0) >= 1)
-        .sort((a, b) => a.model.localeCompare(b.model, undefined, { sensitivity: 'base' }))
-        .forEach((x) => el('starModel').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
-    } catch (e) { /* the list stays empty until the player answers */ }
-    try { show(await api(''), true); } catch (e) { note('Could not reach the player: ' + e.message, 'bad'); }
-    setInterval(() => api('').then((s) => show(s, false)).catch(() => {}), 3000);
+      await app.put('private', 'settings', body);
+      note('Saved. The app picks it up within a few seconds.', 'ok');
+    } catch (e) { note('Save failed: ' + e.message, 'bad'); }
+    el('save').disabled = false;
+  };
+
+  async function init() {
+    app = EZApp.connect();
+    try { await app.ready; } catch (e) { note('Could not reach the player: ' + e.message, 'bad'); return; }
+    app.onStatus(showStatus);
+    let s = null;
+    try { s = await app.get('private', 'settings'); } catch (e) { /* not readable here; the form keeps its defaults */ }
+    el('fps').value = s?.fps ?? 15; el('idle').value = s?.idleMinutes ?? 15; el('max').value = s?.maxDecorations ?? 40;
+    try {
+      if (app.apiBase === null) throw new Error('open this page on the home network to list the models');
+      const t = await fetch(app.apiBase + '/api/ezp/overlays/targets').then((r) => r.json());
+      const sorted = (min) => (t.targets || []).filter((x) => (x.width || 0) >= min[0] && (x.height || 0) >= min[1])
+        .sort((a, b) => a.model.localeCompare(b.model, undefined, { sensitivity: 'base' }));
+      sorted([3, 5]).forEach((x) => el('model').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
+      sorted([1, 1]).forEach((x) => el('starModel').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
+    } catch (e) { note('Could not list models: ' + e.message, 'bad'); }
+    addOption(el('model'), s?.model);
+    addOption(el('starModel'), s?.starModel);
+    el('save').disabled = false;
   }
+  el('save').disabled = true;
+  // The player serves the SDK next to every app page, on the LAN and through the cloud.
   const sdk = document.createElement('script');
-  sdk.src = '_sdk.js'; sdk.onload = init; sdk.onerror = init;
+  sdk.src = '_sdk.js'; sdk.onload = init;
+  sdk.onerror = () => note('Could not load the app SDK.', 'bad');
   document.head.appendChild(sdk);
 </script>
 </body>

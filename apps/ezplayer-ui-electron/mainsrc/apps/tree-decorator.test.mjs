@@ -1,9 +1,9 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DecorateTreeRuntime, Tree } from './decorate-tree.js';
-import type { OverlayCommand, OverlayResult } from './overlaytypes.js';
+// This code is copyrighted.  The copyright holder is determined as documented in the Github repository history.
+// This code is licensed under the Affero General Public License, version 3.0 or later.  Other licenses may be available from the copyright holders.
+
+// Tests for the Tree Decorator app's tree model (apps-examples/tree-decorator/tree-model.mjs).
+import { describe, expect, it } from 'vitest';
+import { Tree } from '../../../../apps-examples/tree-decorator/tree-model.mjs';
 
 const star = { type: 'add', shape: 'star', color: '#2f7bff', size: 'large', glow: 'none', x: 0.5, y: 0.2 };
 
@@ -94,72 +94,5 @@ describe('Tree', () => {
         expect(copy.color).toBe('#ffffff');
         copy.apply(star);
         expect(new Set(copy.decorations.map((d) => d.id)).size).toBe(2);
-    });
-});
-
-describe('DecorateTreeRuntime', () => {
-    let dir: string;
-    beforeEach(() => {
-        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'decorate-'));
-    });
-    afterEach(() => {
-        fs.rmSync(dir, { recursive: true, force: true });
-    });
-
-    function setup() {
-        const calls: OverlayCommand[] = [];
-        const overlay = async (cmd: OverlayCommand): Promise<OverlayResult> => {
-            calls.push(cmd);
-            if (cmd.op === 'targets')
-                return { ok: true, targets: [{ model: 'Tree', width: 10, height: 20 }] as never, layoutVersion: 1 };
-            if (cmd.op === 'open')
-                return {
-                    ok: true,
-                    udpPort: 0,
-                    lease: { id: 7, token: 9, model: 'Tree', width: 10, height: 20, frameBytes: 600 } as never,
-                };
-            return { ok: true };
-        };
-        const runtime = new DecorateTreeRuntime({ overlay, getShowFolder: () => dir });
-        return { runtime, calls };
-    }
-
-    it('does nothing until switched on', () => {
-        const { runtime, calls } = setup();
-        expect(runtime.status().phase).toBe('off');
-        runtime.event(star);
-        expect(runtime.status().decorations).toHaveLength(0);
-        expect(calls).toHaveLength(0);
-    });
-
-    it('lights the model once there is something on the tree, and keeps it across a restart', async () => {
-        const { runtime, calls } = setup();
-        runtime.setConfig({ enabled: true, model: 'Tree', fps: 30 });
-        runtime.event(star);
-        runtime.start();
-        await new Promise((r) => setTimeout(r, 300));
-        expect(runtime.status().phase).toBe('lit');
-        expect(calls.some((c) => c.op === 'open')).toBe(true);
-        const frame = calls.find((c) => c.op === 'frame');
-        expect(frame).toMatchObject({ id: 7, token: 9 });
-        await runtime.stop();
-        expect(calls.at(-1)).toMatchObject({ op: 'close', id: 7 });
-
-        const again = setup().runtime;
-        expect(again.status().decorations).toHaveLength(1);
-        expect(again.status().config).toMatchObject({ enabled: true, model: 'Tree' });
-    });
-
-    it('lets the model go when switched off', async () => {
-        const { runtime, calls } = setup();
-        runtime.setConfig({ enabled: true, model: 'Tree', fps: 30 });
-        runtime.event(star);
-        runtime.start();
-        await new Promise((r) => setTimeout(r, 200));
-        runtime.setConfig({ enabled: false });
-        await new Promise((r) => setTimeout(r, 200));
-        await runtime.stop();
-        expect(calls.some((c) => c.op === 'close')).toBe(true);
-        expect(runtime.status().phase).toBe('off');
     });
 });
