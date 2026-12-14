@@ -143,6 +143,25 @@ describe('paced frame sending', () => {
         expect(state.sendHeap.size).toBe(1);
         expect(state.sendHeap.top?.senderIdx).toBe(0);
     });
+
+    it('a frame-rate cap thins frames by its ratio, unmoved by sub-millisecond target jitter', () => {
+        const events: { id: number; t: number; bytes: number }[] = [];
+        const sender = new FakeSender(0, 1000, events);
+        const job = makeFakeJob([sender], 1000);
+        const t0 = performance.now();
+        const skipsOver40Frames = (capMs: number) => {
+            sender.minFrameTime = () => capMs;
+            const state = new SendJobState();
+            let skips = 0;
+            for (let n = 0; n < 40; n++) {
+                // 25 ms frames whose targets arrive up to 0.9 ms late every other time
+                skips += state.initialize(t0 + n * 25 + (n % 2) * 0.9, job, 25).skipsDueToReq;
+            }
+            return skips;
+        };
+        expect(skipsOver40Frames(25)).toBe(0); // 40 fps cap on a 40 fps show: every frame
+        expect(skipsOver40Frames(50)).toBe(20); // 20 fps cap: every other frame
+    });
 });
 
 /** One 512x320 matrix per controller. */

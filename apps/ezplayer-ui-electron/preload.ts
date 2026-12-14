@@ -44,7 +44,12 @@ const launchArgs: string[] = Array.isArray(process.argv) ? process.argv : [];
 const shouldShowWelcomeOnLaunch = launchArgs.includes('--show-welcome=true');
 
 // Main's hang check: a renderer whose main thread is stuck stops answering.
-ipcRenderer.on('ezp:ping', (_event: IpcRendererEvent, seq: number) => ipcRenderer.send('ezp:pong', seq));
+// The answer says whether the page is hidden (covered or minimised): a hidden
+// page is throttled by the browser, so its silence is not a hang.
+ipcRenderer.on('ezp:ping', (_event: IpcRendererEvent, seq: number) =>
+    ipcRenderer.send('ezp:pong', seq, document.visibilityState),
+);
+document.addEventListener('visibilitychange', () => ipcRenderer.send('ezp:pong', -1, document.visibilityState));
 
 contextBridge.exposeInMainWorld('electronAPI', {
     shouldShowWelcomeOnLaunch: () => shouldShowWelcomeOnLaunch,

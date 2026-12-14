@@ -24,7 +24,8 @@ in a large library.
 - **Play** — start the playlist immediately (once through)
 - **Edit** — open the create/edit screen
 - **Clone** — duplicate the playlist
-- **Delete** — soft-delete after confirmation
+- **Delete** — soft-delete after confirmation. Schedules built on the playlist
+  are deleted with it, and it is dropped as an intro, outro or interstitial.
 
 Click **Create Playlist** to start a new one. Create, edit, clone, and delete
 are available in both the desktop app and the
@@ -54,8 +55,9 @@ The ordered list of songs that will play when this playlist runs.
 
 - **Drag** to reorder, or drag back to the left / click remove to take a song
   out.
-- **Sort** by title or artist, or **Shuffle** to randomize the saved order
-  (separate from schedule-level shuffle at runtime).
+- The **Actions** menu sorts by title or artist, **Shuffle**s the saved order
+  (separate from schedule-level shuffle at runtime), or **Remove duplicates**,
+  which keeps the first row of each song and drops the rest.
 
 At the top, set **Playlist Name** (required) and optional **Tags**. A playlist
 needs a name and at least one song before you can **Save Playlist**.

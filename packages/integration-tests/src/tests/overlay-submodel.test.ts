@@ -101,7 +101,7 @@ beforeEach(async () => {
 
 describe('overlay leases on a submodel', () => {
     it('lists submodels only when asked', async () => {
-        expect(await targets()).toEqual([{ model: 'Line1', nodeCount: 50, subModels: 1 }]);
+        expect(await targets()).toEqual([{ model: 'Line1', type: 'Single Line', nodeCount: 50, subModels: 1 }]);
         const all = await targets('?detail=submodels');
         expect(all.map((t) => t.target)).toEqual(['Line1', 'Line1/Ends']);
         expect(all[1]).toMatchObject({

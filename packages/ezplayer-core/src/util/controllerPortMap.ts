@@ -221,7 +221,10 @@ export function nodeCountLabel(nodes: number, channels?: number): string {
 }
 
 /** Expand model intents into per-string placements (multi-string models get one
- *  entry per physical string, on the port/SR slot the cascade rules assign). */
+ *  entry per physical string, on the port/SR slot the cascade rules assign).
+ *  xLights' smart T-splitter count (`ts`) is not applied: there a model's strings
+ *  are grouped `ts` to a port and each port's stream feeds that many strings, so
+ *  such a model shows here on more ports than it uses. Only Minleon uploads read it. */
 export function expandIntentStrings(intents: ControllerModelIntent[]): PortMapString[] {
     const out: PortMapString[] = [];
     for (const mi of intents) {

@@ -823,6 +823,9 @@ export interface ViewerControlState {
      *  backend allowed; scheduled playlists pass over such a song too, with the
      *  spacing capped per playlist (`RepeatGuard`). 0 / absent = off. */
     minSongsBetweenRepeats?: number;
+    /** What counts as the same song for that spacing: the one sequence, any
+     *  take on the title by the artist (absent = this), or any take on the title. */
+    repeatMatch?: 'exact' | 'title-artist' | 'title';
     /** Optional in the type because legacy persisted shapes can lack it.
      *  Always treat absence as empty. `normalizePlaybackSettings` and helpers
      *  in `SettingsScheduleUtils.ts` default to `[]`. */
@@ -1111,6 +1114,9 @@ export interface AdvancedPlaybackSettings {
     /** DDP output port override (default 4048). Takes effect when controllers
      *  reopen (show folder reload or player restart). */
     ddpPort?: number;
+    /** Share of each frame interval a frame's packets are spread over, 0 to
+     *  0.95 (default 0.5); 0 sends each frame as one burst. */
+    sendSlotFraction?: number;
     /** UDP port for overlay lease payloads (default 4049). Takes effect when the
      *  pipeline restarts (show folder reload or player restart). */
     overlayPort?: number;

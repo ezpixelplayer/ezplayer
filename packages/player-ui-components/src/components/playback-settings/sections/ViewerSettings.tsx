@@ -17,6 +17,7 @@ import {
     Switch,
     TextField,
     Typography,
+    MenuItem,
 } from '@mui/material';
 import React, { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
@@ -25,6 +26,7 @@ import type {
     ViewerControlBackend,
     ViewerControlScheduleEntry,
     ViewerControlScheduleList,
+    RepeatMatch,
 } from '@ezplayer/ezplayer-core';
 import { viewerControlBackends } from '@ezplayer/ezplayer-core';
 import { Box } from '../../box/Box';
@@ -396,11 +398,28 @@ export const ViewerSettings: React.FC = () => {
             )}
 
             {showSchedule && (
-                <RepeatSpacingField
-                    value={settings.viewerControl.minSongsBetweenRepeats ?? 0}
-                    onCommit={(n) => dispatch(playbackSettingsActions.setMinSongsBetweenRepeats(n))}
-                    helperText="Viewer picks of a song that is playing, up next, already requested, or among this many recent songs are skipped, and playlists pass over a song a viewer just played. Leave blank for off."
-                />
+                <>
+                    <RepeatSpacingField
+                        value={settings.viewerControl.minSongsBetweenRepeats ?? 0}
+                        onCommit={(n) => dispatch(playbackSettingsActions.setMinSongsBetweenRepeats(n))}
+                        helperText="Viewer picks of a song that is playing, up next, already requested, or among this many recent songs are skipped, and playlists pass over a song a viewer just played. Leave blank for off."
+                    />
+                    <TextField
+                        select
+                        size="small"
+                        label="Same song means"
+                        value={settings.viewerControl.repeatMatch ?? 'title-artist'}
+                        onChange={(e) =>
+                            dispatch(playbackSettingsActions.setRepeatMatch(e.target.value as RepeatMatch))
+                        }
+                        helperText="Which sequences count as one song for the spacing above."
+                        sx={{ mb: 3, maxWidth: 480, display: 'flex' }}
+                    >
+                        <MenuItem value="title-artist">Same title and artist</MenuItem>
+                        <MenuItem value="title">Same title, any artist</MenuItem>
+                        <MenuItem value="exact">The one sequence only</MenuItem>
+                    </TextField>
+                </>
             )}
 
             <Dialog open={addOpen} onClose={() => setAddOpen(false)}>

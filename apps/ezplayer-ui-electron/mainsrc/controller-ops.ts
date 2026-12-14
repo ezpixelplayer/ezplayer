@@ -399,6 +399,27 @@ export function refreshInterfaces(): void {
     publish();
 }
 
+/** How often the host's interfaces are looked at for a change. */
+const INTERFACE_WATCH_MS = 10_000;
+let interfaceWatch: NodeJS.Timeout | undefined;
+
+/** Keep `interfaces` current as links come and go, so the screen's networks and warnings follow;
+ *  `onChange` is told of each change. */
+export function watchInterfaces(onChange?: () => void): void {
+    if (interfaceWatch) return;
+    interfaceWatch = setInterval(() => {
+        const now = hostNetworks();
+        if (JSON.stringify(now) === JSON.stringify(state.interfaces)) return;
+        console.log(
+            `[controller-ops] network interfaces changed: ${now.map((n) => `${n.name}=${n.address}`).join(' ') || 'none'}`,
+        );
+        state.interfaces = now;
+        publish();
+        onChange?.();
+    }, INTERFACE_WATCH_MS);
+    interfaceWatch.unref?.();
+}
+
 const nowIso = (): string => new Date().toISOString();
 const deviceKey = (d: { ip: string; source: DiscoveredController['source'] }): string => {
     if (d.source.via === 'fpp-proxy') return `${d.ip}|via:${d.source.proxy}`;

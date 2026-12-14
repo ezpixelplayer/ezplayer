@@ -1594,6 +1594,15 @@ async function buildSequenceRecord(
             artist: entry.artist ?? existing?.work?.artist ?? '',
             length,
         },
+        // The vendor's nickname, so two vendors' takes on one song can be told apart.
+        ...(entry.vendor || existing?.sequence
+            ? {
+                  sequence: {
+                      ...(existing?.sequence ?? { vendor: '' }),
+                      ...(entry.vendor ? { vendor: entry.vendor } : {}),
+                  },
+              }
+            : {}),
         files: {
             ...(existing?.files ?? {}),
             ...(installed.fseq ? { fseq: installed.fseq.absPath } : {}),

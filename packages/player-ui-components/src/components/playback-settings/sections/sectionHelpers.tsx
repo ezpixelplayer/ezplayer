@@ -12,7 +12,7 @@ const isTimeValid = (time: string): boolean => {
 
 const isExtendedTimeValid = (time: string): boolean => {
     if (!time) return true;
-    const timeRegex = /^([0-9]|[1-9][0-9]|1[0-6][0-9]|16[0-8]):([0-5][0-9])$/;
+    const timeRegex = /^(0?[0-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8]):([0-5][0-9])$/;
     return timeRegex.test(time);
 };
 
@@ -185,7 +185,7 @@ export const isValidTimeFormat = (timeString: string): boolean => {
 
 export const isValidExtendedTimeFormat = (timeString: string): boolean => {
     if (!timeString) return false;
-    return /^([0-9]|[1-9][0-9]|1[0-6][0-9]|16[0-8]):[0-5][0-9]$/.test(timeString);
+    return /^(0?[0-9]|[1-9][0-9]|1[0-5][0-9]|16[0-8]):[0-5][0-9]$/.test(timeString);
 };
 
 export const generateId = () => Math.random().toString(36).substr(2, 9);

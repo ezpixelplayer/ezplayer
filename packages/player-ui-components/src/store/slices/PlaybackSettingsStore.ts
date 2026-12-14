@@ -4,6 +4,7 @@ import type {
     PortSettingsManagement,
     ViewerControlBackend,
     ViewerControlScheduleList,
+    RepeatMatch,
 } from '@ezplayer/ezplayer-core';
 import { controllerRefreshSettingsFor, COLOR_TEMPERATURE_NEUTRAL_K } from '@ezplayer/ezplayer-core';
 import { removeAudioBus, removeAudioListener, upsertAudioBus } from '@ezplayer/ezplayer-core';
@@ -216,6 +217,9 @@ const playbackSettingsSlice = createSlice({
         setMinSongsBetweenRepeats(state, action: PayloadAction<number>) {
             state.settings.viewerControl.minSongsBetweenRepeats = action.payload;
         },
+        setRepeatMatch(state, action: PayloadAction<RepeatMatch>) {
+            state.settings.viewerControl.repeatMatch = action.payload;
+        },
         /** Turning it on with no Remote Falcon schedule yet starts from a copy of the main one. */
         setSeparateRemoteFalconSchedule(state, action: PayloadAction<boolean>) {
             const vc = state.settings.viewerControl;
@@ -337,6 +341,9 @@ const playbackSettingsSlice = createSlice({
         // Advanced diagnostic overrides
         setAdvancedDdpPort(state, action: PayloadAction<number | undefined>) {
             (state.settings.advanced ??= {}).ddpPort = action.payload;
+        },
+        setAdvancedSendSlotFraction(state, action: PayloadAction<number | undefined>) {
+            (state.settings.advanced ??= {}).sendSlotFraction = action.payload;
         },
 
         setMediaFolder(state, action: PayloadAction<string | undefined>) {
@@ -495,6 +502,7 @@ export const {
     setViewerControlType,
     setRemoteFalconToken,
     setMinSongsBetweenRepeats,
+    setRepeatMatch,
     setSeparateRemoteFalconSchedule,
     addViewerControlScheduleEntry,
     removeViewerControlScheduleEntry,
@@ -517,6 +525,7 @@ export const {
     setContentDistributionFollowSongAdds,
     setContentDistributionPlaylistName,
     setAdvancedDdpPort,
+    setAdvancedSendSlotFraction,
     setMediaFolder,
     setDefaultVolume,
     setDefaultBrightness,

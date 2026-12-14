@@ -46,6 +46,22 @@ export interface EzvcNextToPlay {
     centralEpoch?: string;
 }
 
+/** The viewer page's own repeat rule, as the cloud engine runs it. */
+export interface EzvcCloudRules {
+    mode: 'off' | 'request' | 'vote';
+    minBetweenSameSong: number;
+    repeatMatch: 'exact' | 'title-artist' | 'title';
+}
+
+/** What `/settings` answers; only the rule fields the player compares are read. */
+interface EzvcSettingsResponse {
+    mode?: string;
+    settings?: { minBetweenSameSong?: unknown; repeatMatch?: unknown };
+}
+
+/** How long the cloud's rules are trusted before they are read again. */
+const RULES_REFRESH_MS = 5 * 60_000;
+
 // Parent -> Worker
 export type EzvcWorkerInMessage =
     | { type: 'setConfig'; config: EzvcConfig }
@@ -67,6 +83,7 @@ export type EzvcWorkerOutMessage =
     | { type: 'scheduleSynced'; scheduleCount: number; requestWindowCount: number }
     | { type: 'catalogSynced'; count: number }
     | { type: 'nextSuggestion'; suggestion: EzvcNextToPlay | null }
+    | { type: 'cloudRules'; rules: EzvcCloudRules }
     /** Central's epoch changed (restarted) — main thread should re-push
      *  every state it owns (catalog, playlists, schedule, enabled). */
     | { type: 'resyncRequired' };
@@ -156,6 +173,26 @@ export class EzvcApiClient {
     getNext(timeoutMs?: number): Promise<EzvcNextToPlay | undefined> {
         return this.request<EzvcNextToPlay>('GET', this.path('next'), undefined, timeoutMs);
     }
+
+    /** The page's rules, or undefined from a cloud that does not serve them yet. */
+    async getRules(): Promise<EzvcCloudRules | undefined> {
+        let res: EzvcSettingsResponse | undefined;
+        try {
+            res = await this.request<EzvcSettingsResponse>('GET', this.path('settings'));
+        } catch (e) {
+            if (e instanceof Error && / 404 /.test(e.message)) return undefined;
+            throw e;
+        }
+        if (!res || typeof res !== 'object') return undefined;
+        const mode = res.mode === 'request' || res.mode === 'vote' ? res.mode : 'off';
+        const n = res.settings?.minBetweenSameSong;
+        const m = res.settings?.repeatMatch;
+        return {
+            mode,
+            minBetweenSameSong: typeof n === 'number' && n >= 0 ? n : 0,
+            repeatMatch: m === 'exact' || m === 'title' ? m : 'title-artist',
+        };
+    }
 }
 
 if (!parentPort) {
@@ -230,9 +267,23 @@ async function runGuarded(key: string, fn: () => Promise<void>) {
     }
 }
 
+let lastRulesAt = 0;
+
+/** Read the page's rules when they may have changed since the last look. */
+async function handleSyncRules(force = false) {
+    if (!force && Date.now() - lastRulesAt < RULES_REFRESH_MS) return;
+    // Marked before the read, so a failing cloud is asked again only after the refresh gap.
+    lastRulesAt = Date.now();
+    await runGuarded('rules', async () => {
+        const rules = await ensureClient().getRules();
+        if (rules) send({ type: 'cloudRules', rules });
+    });
+}
+
 function handleSetConfig(newConfig: EzvcConfig) {
     config = newConfig;
     client = null; // force recreation
+    lastRulesAt = 0;
     lastEnabled = null;
     lastPlaylistHash = null;
     lastScheduleHash = null;
@@ -242,6 +293,7 @@ function handleSetConfig(newConfig: EzvcConfig) {
     try {
         ensureClient(); // validate eagerly so bad config surfaces now
         send({ type: 'configStatus', ok: true });
+        void handleSyncRules(true);
     } catch (e) {
         send({ type: 'configStatus', ok: false, error: errorDetail(e) });
     }
@@ -311,6 +363,7 @@ async function handleSyncCatalog(catalog: VcSong[]) {
 }
 
 async function handleRequestNextSuggestion() {
+    void handleSyncRules();
     await runGuarded('nextSuggestion', async () => {
         const c = ensureClient();
         const res = await c.getNext();

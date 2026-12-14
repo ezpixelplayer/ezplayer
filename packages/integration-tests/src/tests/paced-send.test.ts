@@ -1,6 +1,6 @@
 /** Paced send: by default a frame's packets are stretched across the send
  *  slot instead of leaving as one microburst — without costing frames. With
- *  pacing forced off (EZP_SEND_SLOT_FRACTION=0) the microburst comes back.
+ *  pacing turned off (setting advanced.sendSlotFraction = 0) the microburst comes back.
  *  Measured at the wire with a raw packet-timestamp listener (the mock
  *  controller only records whole frames). */
 
@@ -47,7 +47,7 @@ function startPacketTimer(port: number) {
     });
 }
 
-async function runCase(slotFraction: string | undefined): Promise<{
+async function runCase(slotFraction: number | undefined): Promise<{
     frames: FrameSpread[];
     sent: number;
     skipped: number;
@@ -55,13 +55,18 @@ async function runCase(slotFraction: string | undefined): Promise<{
 }> {
     const timer = await startPacketTimer(4048);
     const show: FixtureShow = await createFixtureShow({ channels: CHANNELS });
-    const prevEnv = process.env.EZP_SEND_SLOT_FRACTION;
-    if (slotFraction === undefined) delete process.env.EZP_SEND_SLOT_FRACTION;
-    else process.env.EZP_SEND_SLOT_FRACTION = slotFraction;
     let app: EzPlayerProc | undefined;
     try {
         app = await startEzPlayer(show.dir);
         const fpp = new FppClient(app.base);
+        if (slotFraction !== undefined) {
+            const res = await fetch(`${app.base}/api/ezp/playback-settings/advanced`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ sendSlotFraction: slotFraction }),
+            });
+            expect(res.status).toBe(200);
+        }
         await fpp.upload(
             'sequences',
             'Spread.fseq',
@@ -100,8 +105,6 @@ async function runCase(slotFraction: string | undefined): Promise<{
             missed: stats.missedFramesCumulative - base.missedFramesCumulative,
         };
     } finally {
-        if (prevEnv === undefined) delete process.env.EZP_SEND_SLOT_FRACTION;
-        else process.env.EZP_SEND_SLOT_FRACTION = prevEnv;
         await app?.stop();
         await timer.close();
         await show.cleanup();
@@ -115,7 +118,7 @@ describe('paced send', () => {
     afterEach(async () => new Promise((r) => setTimeout(r, 500)));
 
     it('spreads a frame across the slot by default, without costing frames', async () => {
-        const off = await runCase('0');
+        const off = await runCase(0);
         const paced = await runCase(undefined); // the built-in default
 
         // Only consider full data frames (idle black frames are tiny).

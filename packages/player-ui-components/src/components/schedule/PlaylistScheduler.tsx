@@ -181,6 +181,8 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         color: '',
     });
     const [isLoopAutoEnabled, setIsLoopAutoEnabled] = useState(false);
+    // False once the end time is the user's own (typed, or loaded unequal to the playlists' length).
+    const [toTimeFollowsContent, setToTimeFollowsContent] = useState(true);
     const [isAdvancedOptionsExpanded, setIsAdvancedOptionsExpanded] = useState(false);
     const sequenceData = useSelector((state: RootState) => state.sequences.sequenceData);
     const [scheduledPlaylists, setScheduledPlaylists] = useState<ScheduledPlaylist[]>(initialSchedules);
@@ -294,6 +296,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         if (isDnDDraggingRef.current) return;
         setSelectedDate(date);
         setIsLoopAutoEnabled(false);
+        setToTimeFollowsContent(true);
         // Apply 2-minute start buffer to the selected time
         const actualStartTime = calcActualStartTime(time);
         setFormData((prev) => ({
@@ -350,6 +353,16 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                 keepToScheduleWhenPreempted: schedule.keepToScheduleWhenPreempted ?? false,
                 color: schedule.color || '',
             }));
+            setToTimeFollowsContent(
+                !schedule.toTime ||
+                    schedule.toTime ===
+                        calcToTime(
+                            schedule.playlistId,
+                            schedule.prePlaylistId || schedule.preSequenceId || '',
+                            schedule.postPlaylistId || schedule.postSequenceId || '',
+                            schedule.fromTime,
+                        ),
+            );
 
             setIsDialogOpen(true);
         } catch (error) {
@@ -361,6 +374,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         setIsDialogOpen(false);
         setSelectedSchedule(null);
         setIsLoopAutoEnabled(false);
+        setToTimeFollowsContent(true);
         setIsAdvancedOptionsExpanded(false);
         setFormData({
             title: '',
@@ -710,11 +724,12 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         return true;
     };
 
-    const calcToTime = (mpid?: string, prepid?: string, postpid?: string) => {
-        if (!formData.fromTime) return '';
+    // The end time the playlists imply: the start time plus their total length.
+    const calcToTime = (mpid?: string, prepid?: string, postpid?: string, fromTime = formData.fromTime) => {
+        if (!fromTime) return '';
 
         // Validate that fromTime is in correct format (24-hour format only)
-        if (!isTimeValid(formData.fromTime)) return '';
+        if (!isTimeValid(fromTime)) return '';
 
         const { totalDuration: totalDuration1 } = calculatePlaylistDuration(mpid ?? '');
         const { totalDuration: totalDuration2 } = calculatePlaylistDuration(prepid ?? '');
@@ -724,7 +739,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         const totalDurationMinutes = Math.max(1, Math.ceil((totalDuration1 + totalDuration2 + totalDuration3) / 60));
 
         // Calculate toTime based on playlist duration
-        const [fromHours, fromMinutes] = formData.fromTime.split(':').map(Number);
+        const [fromHours, fromMinutes] = fromTime.split(':').map(Number);
 
         // Calculate the total minutes from start time
         const startTotalMinutes = fromHours * 60 + fromMinutes;
@@ -741,6 +756,12 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
 
         return toTime;
     };
+
+    // The end time keeps following the playlists' total length only while it still is that
+    // value and the show is a single pass; a typed end time, or one for a looping or shuffled
+    // show, is the user's and stays.
+    const endTimeFollows = (fd: { loop: boolean; shuffle: boolean; toTime: string }) =>
+        toTimeFollowsContent && !((fd.loop || fd.shuffle) && fd.toTime);
 
     // Helper function to calculate the actual start time with 2-minute buffer
     const calcActualStartTime = (selectedTime: string): string => {
@@ -768,8 +789,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
             ...prev,
             playlistId,
             title: updatedTitle,
-            // Only calculate toTime if loop is not enabled or if toTime is not already set
-            toTime: prev.loop && prev.toTime ? prev.toTime : calcToTime(playlistId, introRef(prev), outroRef(prev)),
+            toTime: endTimeFollows(prev) ? calcToTime(playlistId, introRef(prev), outroRef(prev)) : prev.toTime,
         }));
         return;
     };
@@ -777,13 +797,11 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
     const handleIntroChange = (v: { playlistId: string; sequenceId: string }) => {
         setFormData((prev) => {
             const next = { ...prev, prePlaylistId: v.playlistId, preSequenceId: v.sequenceId };
-            // Only calculate toTime if loop is not enabled or if toTime is not already set
             return {
                 ...next,
-                toTime:
-                    prev.loop && prev.toTime
-                        ? prev.toTime
-                        : calcToTime(prev.playlistId, introRef(next), outroRef(next)),
+                toTime: endTimeFollows(prev)
+                    ? calcToTime(prev.playlistId, introRef(next), outroRef(next))
+                    : prev.toTime,
             };
         });
     };
@@ -793,10 +811,9 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
             const next = { ...prev, postPlaylistId: v.playlistId, postSequenceId: v.sequenceId };
             return {
                 ...next,
-                toTime:
-                    prev.loop && prev.toTime
-                        ? prev.toTime
-                        : calcToTime(prev.playlistId, introRef(next), outroRef(next)),
+                toTime: endTimeFollows(prev)
+                    ? calcToTime(prev.playlistId, introRef(next), outroRef(next))
+                    : prev.toTime,
             };
         });
     };
@@ -890,23 +907,10 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
 
         // Auto-calculate toTime when fromTime changes and playlist is selected
         if (name === 'fromTime' && formData.playlistId) {
-            const { totalDuration: totalDuration2 } = calculatePlaylistDuration(formData.playlistId);
-            const { totalDuration: totalDuration1 } = calculatePlaylistDuration(introRef(formData));
-            const { totalDuration: totalDuration3 } = calculatePlaylistDuration(outroRef(formData));
-            // Calculate duration in minutes (use Math.ceil to round up any fractional minutes)
-            const totalDurationMinutes = Math.max(
-                1,
-                Math.ceil((totalDuration1 + totalDuration2 + totalDuration3) / 60),
-            );
+            const toTime = calcToTime(formData.playlistId, introRef(formData), outroRef(formData), formattedValue);
 
-            // Only calculate toTime if we have a valid time format and loop is not enabled
-            if (isTimeValid(formattedValue) && !(formData.loop && formData.toTime)) {
-                const [hours, minutes] = formattedValue.split(':').map(Number);
-                const startTotalMinutes = hours * 60 + minutes;
-                const endTotalMinutes = startTotalMinutes + totalDurationMinutes;
-                const endHours = Math.floor(endTotalMinutes / 60);
-                const endMinutes = endTotalMinutes % 60;
-                const toTime = `${endHours.toString().padStart(2, '0')}:${endMinutes.toString().padStart(2, '0')}`;
+            // Only when the start time is complete and the end time is not the user's own
+            if (toTime && endTimeFollows(formData)) {
                 const loopUpdates = getLoopAutoToggleUpdates(formattedValue, toTime, formData, isLoopAutoEnabled);
 
                 setFormData((prev) => ({
@@ -925,6 +929,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
             }
         } else {
             if (name === 'toTime') {
+                setToTimeFollowsContent(formattedValue === '');
                 const loopUpdates = getLoopAutoToggleUpdates(
                     formData.fromTime,
                     formattedValue,

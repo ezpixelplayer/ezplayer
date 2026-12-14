@@ -88,7 +88,9 @@ rules, but neither sees the other's picks or the songs your playlist plays on
 its own. Set **Songs between repeats** to have the player itself drop a viewer
 pick when that song is playing, up next, already requested, or started within
 that many songs. Dropped picks show in **Viewer Activity** as skipped picks.
-`0` turns the check off.
+`0` turns the check off. **Same song means** decides what counts as a repeat:
+the one sequence, any version of the title by the same artist (the default),
+or any version of the title.
 
 It works the other way too: when a song has just played (usually a viewer pick), a
 scheduled playlist passes over that song if it comes up again too soon. For a

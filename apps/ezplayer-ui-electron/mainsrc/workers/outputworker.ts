@@ -88,6 +88,10 @@ class OutputLoop {
     gWaitTotal: number;
     gDropped: number;
     gOverrun: number;
+    /** performance.now() minus Date.now(), smoothed: Date.now() moves in whole
+     *  milliseconds, and taking the offset fresh each frame would carry that step
+     *  into the send times. A jump of the wall clock is taken at once. */
+    wallOffset?: number;
 
     constructor(msg: OutputWorkerOpenMsg) {
         this.pool = new FramePool(msg.pool);
@@ -244,15 +248,35 @@ class OutputLoop {
         return n;
     }
 
+    /** Per address: when a send error was last logged and how many went unlogged since. */
+    private sendErrorLog = new Map<string, { at: number; unlogged: number }>();
+    private static readonly SEND_ERROR_LOG_GAP_MS = 10_000;
+
     private reportPrevBatch() {
         if (!this.prevBatch) return;
         for (const s of this.prevBatch) {
             if (s.err) {
                 this.stats.inc(this.cSendErrors);
-                log('warn', `Send error for ${s.sender.address}: ${s.err.message}`);
+                // A dead link errors every frame; the log gets one line per address every few seconds.
+                const now = Date.now();
+                const prior = this.sendErrorLog.get(s.sender.address);
+                if (prior && now - prior.at < OutputLoop.SEND_ERROR_LOG_GAP_MS) {
+                    prior.unlogged++;
+                    continue;
+                }
+                const more = prior?.unlogged ? ` (${prior.unlogged} more since the last line)` : '';
+                this.sendErrorLog.set(s.sender.address, { at: now, unlogged: 0 });
+                log('warn', `Send error for ${s.sender.address}: ${s.err.message}${more}`);
             }
         }
         this.prevBatch = undefined;
+    }
+
+    wallToPerf(): number {
+        const sample = performance.now() - Date.now();
+        if (this.wallOffset === undefined || Math.abs(sample - this.wallOffset) > 50) this.wallOffset = sample;
+        else this.wallOffset += (sample - this.wallOffset) / 64;
+        return this.wallOffset;
     }
 
     async run() {
@@ -283,7 +307,7 @@ class OutputLoop {
 
             const interval = meta.frameIntervalMs && meta.frameIntervalMs > 0 ? meta.frameIntervalMs : 50;
             // Target time crosses the thread boundary as wall clock; convert locally.
-            const targetPN = performance.now() + (meta.timeMs - Date.now());
+            const targetPN = meta.timeMs + this.wallToPerf();
             const now = performance.now();
             if (targetPN > now + 1) {
                 const t0 = performance.now();

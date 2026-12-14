@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { VcPlayingUpdate, VcScheduleEntry, VcSong } from '@ezplayer/ezplayer-core';
-import type { EzvcConfig, EzvcNextToPlay, EzvcWorkerInMessage, EzvcWorkerOutMessage } from './ezvcsync';
+import type { EzvcCloudRules, EzvcConfig, EzvcNextToPlay, EzvcWorkerInMessage, EzvcWorkerOutMessage } from './ezvcsync';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +25,7 @@ worker.on('exit', (code) => {
 
 let suggestionCallback: ((n: EzvcNextToPlay) => void) | undefined = undefined;
 let resyncCallback: (() => void) | undefined = undefined;
+let rulesCallback: ((rules: EzvcCloudRules) => void) | undefined = undefined;
 
 worker.on('message', (msg: EzvcWorkerOutMessage) => {
     switch (msg.type) {
@@ -65,8 +66,16 @@ worker.on('message', (msg: EzvcWorkerOutMessage) => {
         case 'catalogSynced':
             console.log('[ezvc] catalog synced:', msg.count);
             break;
+        case 'cloudRules':
+            rulesCallback?.(msg.rules);
+            break;
     }
 });
+
+/** Register a callback for the viewer page's repeat rule, read from the cloud now and then. */
+export function setEzvcRulesCallback(cb: (rules: EzvcCloudRules) => void) {
+    rulesCallback = cb;
+}
 
 function send(msg: EzvcWorkerInMessage) {
     worker.postMessage(msg);

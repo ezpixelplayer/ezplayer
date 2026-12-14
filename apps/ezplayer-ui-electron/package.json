@@ -10,7 +10,7 @@
     },
     "private": true,
     "license": "AGPL-3.0",
-    "version": "0.7.0-dev.4",
+    "version": "0.7.0-dev.5",
     "main": "dist/main.js",
     "type": "module",
     "build": {
@@ -162,7 +162,7 @@
         "@vitejs/plugin-react": "catalog:",
         "concurrently": "^10.0.6",
         "dmg-builder": "26.16.0",
-        "electron": "^44.10.1",
+        "electron": "^44.12.2",
         "electron-builder": "26.16.0",
         "electron-builder-squirrel-windows": "26.16.0",
         "esbuild": "catalog:",

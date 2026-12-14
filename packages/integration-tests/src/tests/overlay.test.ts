@@ -69,7 +69,7 @@ describe('overlay leases', () => {
         expect(body.ok).toBe(true);
         expect(body.targets).toEqual([{ model: 'Line1', type: 'Single Line', nodeCount: 50 }]);
         // A group that reaches no model of the show is left out.
-        expect(body.groups).toEqual([{ name: 'All', models: ['Line1'] }]);
+        expect(body.groups).toEqual([{ name: 'All', models: ['Line1'], subModels: [] }]);
     });
 
     it('paints the model by PUT, then by UDP, then goes dark when closed', async () => {

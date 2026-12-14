@@ -160,6 +160,8 @@ export interface Preview3DProps {
     selectableModels?: boolean;
     /** Host-driven single-model selection; leave undefined for uncontrolled. */
     selectedModelName?: string | null;
+    /** Host-driven selection of several models at once; when given, `selectedModelName` is ignored. */
+    selectedModelNames?: ReadonlySet<string>;
     /** Reports the selected model (null when cleared) on user-driven changes. */
     onSelectedModelChange?: (modelName: string | null) => void;
     /**
@@ -210,6 +212,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     onRenderHandle,
     selectableModels = false,
     selectedModelName: hostSelectedModelName,
+    selectedModelNames: hostSelectedModelNames,
     onSelectedModelChange,
     renderSidePanel,
     sidePanelLabel = 'model library',
@@ -263,7 +266,17 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     const lastReportedModelRef = useRef<string | null>(hostSelectedModelName ?? null);
     const reportedSetRef = useRef(selectedModelNames);
     useEffect(() => {
-        if (hostSelectedModelName === undefined) return;
+        if (hostSelectedModelNames === undefined) return;
+        const current = selectedModelNamesRef.current;
+        const same =
+            current.size === hostSelectedModelNames.size && [...hostSelectedModelNames].every((n) => current.has(n));
+        if (same) return;
+        lastReportedModelRef.current = hostSelectedModelNames.values().next().value ?? null;
+        setSelectedModelNames(new Set<string>(hostSelectedModelNames));
+        setSelectionState((prev) => ({ ...prev, selectedIds: new Set<string>() }));
+    }, [hostSelectedModelNames]);
+    useEffect(() => {
+        if (hostSelectedModelName === undefined || hostSelectedModelNames !== undefined) return;
         lastReportedModelRef.current = hostSelectedModelName;
         const current = selectedModelNamesRef.current;
         const same = hostSelectedModelName
@@ -272,7 +285,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
         if (same) return;
         setSelectedModelNames(new Set<string>(hostSelectedModelName ? [hostSelectedModelName] : []));
         setSelectionState((prev) => ({ ...prev, selectedIds: new Set<string>() }));
-    }, [hostSelectedModelName]);
+    }, [hostSelectedModelName, hostSelectedModelNames]);
     useEffect(() => {
         // Unchanged set identity means mount, not a selection change.
         if (reportedSetRef.current === selectedModelNames) return;

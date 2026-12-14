@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 let logsPath = '';
 vi.mock('electron', () => ({ app: { getPath: () => logsPath } }));
 
-const { beginSession, captureRendererConsole, hookStream, markSessionEnding, pruneLogs } = await import('./applog.js');
+const { beginSession, captureRendererConsole, hookStream, markSessionEnding, previousRunLogTail, pruneLogs } =
+    await import('./applog.js');
 
 beforeEach(() => {
     logsPath = fs.mkdtempSync(path.join(os.tmpdir(), 'ezp-applog-'));
@@ -141,5 +142,41 @@ describe('captureRendererConsole', () => {
         }
         wc.emit('console-message', { level: 'warning', message: 'w', lineNumber: 0, sourceId: '' });
         expect(recent()).toEqual(['e95', 'e96', 'e97', 'e98', 'e99']);
+    });
+});
+
+describe('previousRunLogTail', () => {
+    const marker = `==== start pid=${process.pid} argv=[]`;
+
+    it('returns what the previous run wrote before this run started', () => {
+        fs.writeFileSync(
+            path.join(logsPath, 'ezplayer-main.log'),
+            [
+                '[t1] older run',
+                '[t2] Reload Show',
+                '[t3] last thing before the lights went out',
+                marker,
+                '[t4] our own line',
+            ].join('\n') + '\n',
+        );
+        expect(previousRunLogTail()).toBe(
+            '[t1] older run\n[t2] Reload Show\n[t3] last thing before the lights went out',
+        );
+    });
+
+    it('reads the rotated file when the log turned over at this start, and caps the length', () => {
+        fs.writeFileSync(path.join(logsPath, 'ezplayer-main.log'), `${marker}\n[t4] ours\n`);
+        const old = Array.from({ length: 200 }, (_v, i) => `[old ${i}] ${'x'.repeat(40)}`).join('\n') + '\n';
+        fs.writeFileSync(path.join(logsPath, 'ezplayer-main.log.1'), old);
+        const tail = previousRunLogTail(500);
+        expect(tail).toBeDefined();
+        expect(tail!.length).toBeLessThanOrEqual(500);
+        expect(tail!.startsWith('[old ')).toBe(true);
+        expect(tail!.endsWith('[old 199] ' + 'x'.repeat(40))).toBe(true);
+    });
+
+    it('says nothing when this run is not in the log', () => {
+        fs.writeFileSync(path.join(logsPath, 'ezplayer-main.log'), '[t1] some other process\n');
+        expect(previousRunLogTail()).toBeUndefined();
     });
 });

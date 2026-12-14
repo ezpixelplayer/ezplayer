@@ -94,3 +94,5 @@ Overrides for testing and unusual networks; leave blank for standard behavior.
 
 - **DDP output port** — default 4048. Takes effect when the show folder
   reloads or the player restarts.
+- **Packet spread** — the share of each frame interval a frame's packets are
+  spread over, 0 to 0.95 (default 0.5). 0 sends each frame as one burst.

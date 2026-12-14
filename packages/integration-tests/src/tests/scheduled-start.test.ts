@@ -56,6 +56,10 @@ describe('scheduled start', () => {
         // 11 minutes of the day rather than encode extended-time handling here.
         if (from.getDate() !== to.getDate()) return;
 
+        // A retry finds the first attempt's song still playing under the old schedule.
+        expect((await fpp.putSchedule([])).status).toBe(200);
+        await fpp.waitForStatus((s) => s.status_name === 'idle', { label: 'idle before start', timeoutMs: 45_000 });
+
         const put = await fpp.putSchedule([
             {
                 enabled: 1,
@@ -78,8 +82,13 @@ describe('scheduled start', () => {
         expect(playing.current_playlist.playlist).toBe('Nightly');
         expect(playing.current_sequence).toBe('Sched.fseq');
 
-        await mock.ddp.waitForFrames(10, { timeoutMs: 20_000 });
-        expect(Array.from(mock.ddp.channelRange(0, 3))).toEqual([77, 77, 77]);
+        // A show that fires the moment it is installed can send its first frames dark.
+        const lit = [77, 77, 77];
+        const deadline = Date.now() + 20_000;
+        while (Array.from(mock.ddp.channelRange(0, 3)).join() !== lit.join()) {
+            if (Date.now() > deadline) throw new Error(`no lit frame; last=${Array.from(mock.ddp.channelRange(0, 3))}`);
+            await new Promise((r) => setTimeout(r, 100));
+        }
 
         // Clear the schedule -> the playing song finishes, then the player idles
         expect((await fpp.putSchedule([])).status).toBe(200);

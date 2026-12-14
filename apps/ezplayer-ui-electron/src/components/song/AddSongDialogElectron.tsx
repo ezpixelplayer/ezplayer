@@ -327,7 +327,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                     <Grid container spacing={2}>
                         <Grid item xs={12}>
                             <Typography variant="h5" sx={{ mb: 1 }} fontWeight="bold">
-                                Upload .fseq File{' '}
+                                Select .fseq File{' '}
                                 <Typography component="span" color="error">
                                     *
                                 </Typography>
@@ -346,7 +346,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                         </Grid>
                         <Grid item xs={12}>
                             <Typography variant="h5" sx={{ mb: 1 }} fontWeight="bold">
-                                Upload Audio File{' '}
+                                Select Audio File{' '}
                                 <Typography component="span" variant="body2" color="text.secondary">
                                     (optional: {SUPPORTED_AUDIO_EXTENSIONS.join(', ')})
                                 </Typography>
