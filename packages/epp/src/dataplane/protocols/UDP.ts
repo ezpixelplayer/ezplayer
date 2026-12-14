@@ -48,6 +48,9 @@ export class UdpClient {
     readonly preferredLocalPort?: number;
     /** The port packets leave from, once connected. */
     localPort?: number;
+    /** The address packets leave from, once connected: the bound one, else
+     *  the interface the OS chose for the destination. */
+    localIp?: string;
 
     private socket: dgram.Socket | undefined;
     private _isConnected = false;
@@ -79,6 +82,7 @@ export class UdpClient {
             nSkipped: this.nSkipped,
             nErrors: this.nErrors,
             lastError: this.lastError,
+            localIp: this.localIp,
         };
     }
 
@@ -208,7 +212,9 @@ export class UdpClient {
                     this.socket?.connect(this.port, this.address);
                 });
             }
-            this.localPort = socket.address().port;
+            const local = socket.address();
+            this.localPort = local.port;
+            this.localIp = local.address === '0.0.0.0' || local.address === '::' ? undefined : local.address;
 
             // The OS socket handle only exists once bound or connected; setting
             // the buffer before that throws ENOTSOCK and silently leaves the
@@ -371,6 +377,8 @@ export interface SenderStats {
     errors: number;
     bytes: number;
     lastError?: string;
+    /** The local address the socket sends from. */
+    local?: string;
 }
 
 export abstract class UDPSender implements Sender {
@@ -400,6 +408,7 @@ export abstract class UDPSender implements Sender {
             errors: s.nErrors,
             bytes: s.bytesSent,
             ...(s.lastError ? { lastError: s.lastError } : {}),
+            ...(s.localIp ? { local: s.localIp } : {}),
         };
     }
 

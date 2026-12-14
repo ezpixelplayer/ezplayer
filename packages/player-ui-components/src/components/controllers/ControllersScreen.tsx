@@ -1412,6 +1412,7 @@ const GridRow: React.FC<{
                                             <Typography variant="body2" sx={{ color: 'text.secondary' }}>
                                                 {[
                                                     `sender ${health.senderStats.connected ? 'connected' : 'closed'}`,
+                                                    health.senderStats.local && `from ${health.senderStats.local}`,
                                                     `${health.senderStats.sent.toLocaleString()} packets sent`,
                                                     health.senderStats.skipped > 0 &&
                                                         `${health.senderStats.skipped.toLocaleString()} skipped`,
