@@ -36,7 +36,13 @@ export async function loadAppsFile(showFolder: string): Promise<AppsFile> {
     try {
         const raw = JSON.parse(await fsp.readFile(appsFilePath(showFolder), 'utf8')) as Partial<AppsFile>;
         return {
-            instances: Array.isArray(raw.instances) ? raw.instances.filter(validInstance) : [],
+            instances: Array.isArray(raw.instances)
+                ? raw.instances.filter(validInstance).map((i) => ({
+                      ...i,
+                      // Anything but the two narrower choices means public.
+                      exposure: i.exposure === 'unlisted' || i.exposure === 'local' ? i.exposure : undefined,
+                  }))
+                : [],
             defaultSchedule: Array.isArray(raw.defaultSchedule) ? raw.defaultSchedule : [],
             pythonPath: typeof raw.pythonPath === 'string' && raw.pythonPath !== '' ? raw.pythonPath : undefined,
             inputMappings: Array.isArray(raw.inputMappings) ? raw.inputMappings : [],

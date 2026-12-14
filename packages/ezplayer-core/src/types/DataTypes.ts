@@ -1386,11 +1386,20 @@ export interface InstalledApp {
     installedAt?: number;
 }
 
+/**
+ * Who can reach an instance while it runs. `public` is listed on the show page and served through the
+ * cloud; `unlisted` is served through the cloud but not listed; `local` is the home network only.
+ */
+export type AppExposure = 'public' | 'unlisted' | 'local';
+
 /** One configured instance of an app, as stored in `.ezplayer/apps.json`. */
 export interface AppInstanceRecord {
     name: string;
     appId: string;
+    /** The owner's intent: run whenever the schedule allows. A temporary start or stop does not change it. */
     enabled: boolean;
+    /** Default `public`. */
+    exposure?: AppExposure;
     /** Overrides the apps default schedule when present; empty means always available. */
     schedule?: CloudPollScheduleEntry[];
     /** Shown to visitors; defaults to the app's name. */
@@ -1417,6 +1426,13 @@ export interface AppStartupReport {
 
 export interface AppInstanceStatus extends AppInstanceRecord {
     state: AppInstanceState;
+    /** Whether the schedule allows it right now. */
+    available: boolean;
+    /**
+     * A temporary start or stop against what `enabled` and the schedule say. Not saved: it ends when
+     * the player restarts or when the schedule next changes what the instance should be doing.
+     */
+    override?: 'start' | 'stop';
     pid?: number;
     restarts: number;
     report: AppStartupReport;
@@ -1505,6 +1521,20 @@ export interface AppsState {
     lastError?: string;
     /** Whether bundled example apps are available to install. */
     hasExamples?: boolean;
+    /** Apps that could be installed, as last listed by `catalog`; the examples are always known. */
+    catalog?: AppCatalogEntry[];
+}
+
+/** An app a source offers, before it is installed. */
+export interface AppCatalogEntry {
+    id: string;
+    name: string;
+    version: string;
+    description?: string;
+    icon?: string;
+    runtime: AppRuntime;
+    /** What to pass to `install` with `only: [id]` to get it. */
+    source: AppInstallSource;
 }
 
 export interface AppStatusSnapshot {
@@ -1526,14 +1556,23 @@ export interface AppEvent {
     data: unknown;
 }
 
-/** `url` is a `.tar.gz` link or a GitHub repository page; `examples` are the apps bundled with the player. */
+/**
+ * `url` is a `.tar.gz` link or a GitHub repository page; `contrib` is the contrib repository, its
+ * `main` branch unless another is named; `examples` are the apps bundled with the player.
+ */
 export type AppInstallSource =
-    { kind: 'folder'; path: string } | { kind: 'url'; url: string } | { kind: 'contrib' } | { kind: 'examples' };
+    | { kind: 'folder'; path: string }
+    | { kind: 'url'; url: string }
+    | { kind: 'contrib'; branch?: string }
+    | { kind: 'examples' };
 
 /** Verbs the Apps settings card sends. */
 export type AppsCommand =
     | { op: 'rescan' }
-    | { op: 'install'; source: AppInstallSource }
+    /** Install every app the source holds, or with `only` just those ids. Running instances are stopped first. */
+    | { op: 'install'; source: AppInstallSource; only?: string[] }
+    /** List what a source offers without installing; the answer lands in the state's `catalog`. */
+    | { op: 'catalog'; source: AppInstallSource }
     /** Stop its instances, fetch the package again from its recorded source, start them again. */
     | { op: 'update'; appId: string }
     | { op: 'uninstall'; appId: string }
@@ -1549,6 +1588,7 @@ export type AppsCommand =
               schedule?: CloudPollScheduleEntry[] | null;
           };
       }
+    /** Run now, or stop now, without changing `enabled`: a temporary override until the schedule next changes things. */
     | { op: 'start'; name: string }
     | { op: 'stop'; name: string }
     | { op: 'restart'; name: string }

@@ -2423,7 +2423,10 @@ offered to visitors.
   (`{mode:'lan', instance}`, answered by the player) or on the show's cloud page
   (`{mode:'cloud', slug, instance}`, answered by the cloud), and picks the endpoints.
 - `/apps/:instance/…` — the visitors' page. 503 with a short HTML page while the instance is not
-  running.
+  running; 403 with one through the cloud when the owner keeps the instance local only, as are all of
+  its `/api/ezp/apps/:instance/…` routes.
+- `/api/ezp/apps/public` — the running instances the show page may list: `public` ones only, with
+  `instance`, `name`, `icon`, `description` and `page`.
 - `/apps/:instance/config/…` — the owner's settings page.
 
 A `{"proxy": true}` page is forwarded to the instance's port with the original method, path and body
@@ -2439,18 +2442,28 @@ event with source `input:<source>`. Answers `{ "ok": true, "delivered": n }`.
 #### Owner
 
 `GET /api/ezp/apps` returns the apps state: installed packages, instances with state, startup report
-and log tail, default schedule, Python path, input mappings, `recentInputs` and `usage`.
+and log tail, default schedule, Python path, input mappings, `recentInputs`, `usage` and `catalog`.
+An instance carries the owner's settings (`enabled`, `exposure` of `public`, `unlisted` or `local`,
+`schedule`, `title`, `description`, `eventsPerMinute`), its process `state`, whether the schedule
+allows it now (`available`), and `override` (`start` or `stop`) while a temporary start or stop stands.
 `recentInputs` lists the last fifty senders heard at `/api/ezp/inputs`, newest first, each with its
 post count, last time, how many instances the last post reached, a short rendering of the last value
 its `shape` (`none`, `boolean`, `number`, `text` or `object`) and its `sender` (`instance` and `title`
 when an app posted with its token, otherwise the `address`). `usage` is by instance name: `runs`,
 `runMs`, `activeMs` while it held an overlay or audio lease or was posting inputs, `requests` from
 visitors and the `events` among them, `sent` inputs it posted, `firstRunAt`, `lastRunAt`,
-`lastActiveAt`; counted by the player, kept in `.ezplayer/apps-usage.json`. `POST /api/ezp/apps/command` takes one
-of: `rescan`, `install` (`source`: `{kind:"folder",path}`, `{kind:"url",url}` or `{kind:"contrib"}`),
-`uninstall`, `createInstance`, `removeInstance`, `setInstance` (patch `enabled`, `schedule`, `title`,
-`eventsPerMinute`), `start`, `stop`, `restart`, `setDefaultSchedule`, `setPythonPath`,
-`setInputMappings`, `resetUsage`. The same state is in the WebSocket snapshot under `apps`, and the latest status of
+`lastActiveAt`; counted by the player, kept in `.ezplayer/apps-usage.json`. `catalog` lists the apps
+the sources asked about so far would install (`id`, `name`, `version`, `description`, `icon`,
+`runtime`, `source`); the bundled examples are always there. `POST /api/ezp/apps/command` takes one
+of: `rescan`, `install` (`source`: `{kind:"folder",path}`, `{kind:"url",url}`,
+`{kind:"contrib",branch?}` or `{kind:"examples"}`, with `only: [ids]` to take just some of what the
+source holds; running instances of a replaced app are stopped first), `catalog` (`source`; the answer
+lands in the state), `update`, `uninstall`, `createInstance`, `removeInstance`, `setInstance` (patch
+`enabled`, `exposure`, `schedule`, `title`, `description`, `eventsPerMinute`), `start` and `stop`
+(temporary, against `enabled` and the schedule: the override lasts until the player restarts or the
+schedule next changes what the instance should do; a start or stop that agrees with the settings only
+ends an earlier override), `restart`, `setDefaultSchedule`, `setPythonPath`, `setInputMappings`,
+`resetUsage`. The same state is in the WebSocket snapshot under `apps`, and the latest status of
 every instance under `appStatuses`.
 
 ---

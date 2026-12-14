@@ -146,10 +146,10 @@ export class AppsRuntime {
         }
     }
 
-    /** The instances visitors may see right now. */
+    /** The instances visitors may see right now: running, and not kept off the list by the owner. */
     publicList(): { instance: string; name: string; icon?: string; description?: string; page: string }[] {
         return Object.entries(this.instances)
-            .filter(([, e]) => e.running)
+            .filter(([, e]) => e.running && e.exposure === 'public')
             .map(([instance, e]) => ({
                 instance,
                 name: e.title,
@@ -246,12 +246,29 @@ function senderOf(ctx: Koa.Context, apps: AppsRuntime): AppInputSender {
     return apps.ownerOf(tokenOf(ctx)) ?? { address: ctx.ip };
 }
 
+/** The cloud forwarder marks its requests; anything else came from the home network. */
+const viaCloud = (ctx: Koa.Context) => ctx.get('x-ezp-source') === 'cloud';
+
+/** A home-network-only instance answers the cloud with 403, on every one of its routes and pages. */
+function keptLocal(ctx: Koa.Context, entry: AppsAuthEntry | undefined): boolean {
+    return entry?.exposure === 'local' && viaCloud(ctx);
+}
+
 /** Routes the app process and its pages call. Web app only; never on the kiosk. */
 export function registerAppsRoutes(router: Router, apps: AppsRuntime, deps: AppsApiDeps): void {
     const notFound = (ctx: Koa.Context) => {
         ctx.status = 404;
         ctx.body = { error: 'no such app instance' };
     };
+    router.use(async (ctx, next) => {
+        const m = ctx.path.match(/^\/api\/ezp\/apps\/([^/]+)\//);
+        if (m && keptLocal(ctx, apps.entry(decodeURIComponent(m[1])))) {
+            ctx.status = 403;
+            ctx.body = { error: 'this app is only on the home network' };
+            return;
+        }
+        await next();
+    });
     /** The instance's own token, for routes only its process may call. */
     const authed = (ctx: Koa.Context, entry: AppsAuthEntry): boolean => {
         if (!entry.token) {
@@ -479,6 +496,10 @@ async function parseJsonBody(ctx: Koa.Context, limit: number): Promise<unknown> 
     }
 }
 
+const LOCAL_ONLY_HTML = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home network only</title><body style="font-family:system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0">
+<div style="text-align:center"><h1>Only at the show</h1><p>This one is reached on the show's own network, not from here.</p></div>`;
+
 const UNAVAILABLE_HTML = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Not available</title><body style="font-family:system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0">
 <div style="text-align:center"><h1>Not available right now</h1><p>This part of the show is switched off at the moment. Try again later.</p></div>`;
@@ -505,6 +526,12 @@ export function appsPagesMiddleware(apps: AppsRuntime): Koa.Middleware {
         if (!entry) {
             ctx.status = 404;
             ctx.body = 'no such app instance';
+            return;
+        }
+        if (keptLocal(ctx, entry)) {
+            ctx.status = 403;
+            ctx.type = 'text/html';
+            ctx.body = LOCAL_ONLY_HTML;
             return;
         }
         if (m[2] === undefined) {

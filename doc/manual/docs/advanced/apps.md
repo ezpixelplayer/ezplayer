@@ -22,19 +22,35 @@ to run and which pages it has. An **instance** is one configured copy of an app,
 instances of the same app are fine: a message board on each of two matrices, or a game on two trees.
 The instance name is part of its page address, `/apps/<name>/`.
 
-Each instance has:
+The Apps card is the list of instances. Each row has the instance's name, an **enabled** switch, a
+**start or stop** button, its **settings**, a link to its **visitors' page**, a trash can, and a menu
+with its **details and log** and the app's own settings page when it has one. Under the name a pill
+says what it is doing: **Disabled**, **Running as scheduled**, **Stopped as scheduled**, **Running
+temporarily**, **Stopped temporarily**, or **Failed**; a second pill says who can reach it.
 
-- an **enabled** switch. An enabled instance starts when the show opens and runs while its schedule allows.
-- a **name** and a **description** shown to visitors. The description is the place to say where to go:
+- **Enabled** is the owner's intent: run whenever the schedule allows, starting with the show.
+- **Start** and **Stop** are temporary. They do not touch the switch. A stopped instance stays stopped,
+  and a started one keeps running, until the player restarts or the schedule next changes what the
+  instance should be doing; then the switch and the schedule are back in charge. Pressing Start on an
+  instance that failed tries it again.
+
+Each instance's **settings** (the gear) hold:
+
+- its **name** and **description** shown to visitors. The description is the place to say where to go:
   "Tetris on the big tree by the nutcracker". Blank uses the app's own words.
-- the **visitors' page**, at `http://<player>:3000/apps/<name>/` on the home network, and through the
-  show's cloud page when the show page lists apps.
-- a **settings page** of its own, when the app has one, opened from the gear icon.
-- a **startup report**: which runtime was used, the port it was given, when it started, when its first
-  status arrived, and the last lines it printed.
-- its own **data**, under `<show folder>/apps-data/<name>/`, which a reinstall of the app keeps.
-- a line of **usage**: how long it ran and over how many starts, how long it was active, how many
-  requests visitors made and how many events they sent (see below).
+- **who can reach it**: **Public** is listed on the show page and open through the cloud; **Unlisted**
+  is open through the cloud to anyone with the link but not listed; **Local only** is the home network
+  only, and the cloud answers "only at the show". Local only is for an app you run for visitors in
+  person, such as a selfie board you walk around with.
+- its **availability schedule**: the default (under Options) or its own time windows.
+- its **event rate limit**, and the **inputs** it accepts (see below).
+- the app's version, and a link to the app's own settings page when it has one.
+
+The visitors' page is at `http://<player>:3000/apps/<name>/` on the home network, and through the
+show's cloud page when the show page lists apps. **Details and log** shows the startup report: which
+runtime was used, the port it was given, when it started, when its first status arrived, and the last
+lines it printed. The instance's own **data** lives under `<show folder>/apps-data/<name>/`, which a
+reinstall of the app keeps.
 
 ## Usage
 
@@ -42,23 +58,32 @@ The player counts, for every instance, how long its process was up, how long it 
 (holding an overlay or audio lease, so painting pixels or playing sound, or posting inputs to other
 apps), how many requests visitors made for its pages, how many events they sent that were accepted,
 and how many inputs it posted itself. The apps report nothing; every app is measured the same way.
-Each instance shows its own line on the Apps card, and **App activity** at the bottom ranks the
-instances by active time, removed ones included.
+**Activity** on the Apps card ranks the instances by active time, removed ones included, and each
+instance's details show its own line.
 The counts live in `<show folder>/.ezplayer/apps-usage.json` and survive restarts; **Reset** forgets
 them. Time while the computer sleeps is not counted.
 
 ## Installing
 
-Under **Installed apps**:
+**Install or update apps** on the Apps card (also reachable from **Add instance**) lists every app the
+player knows: the installed ones, with **Update** and a trash can, and the ones it could install, from
+the bundled examples and the [ezplayer-contrib](https://github.com/ezpixelplayer/ezplayer-contrib)
+repository, each with **Install**. Search the list by name. **Add instance** searches the same list, and
+offers to install an app that is not installed yet.
 
-- **Install all from ezplayer-contrib** downloads the curated apps from the
-  [ezplayer-contrib](https://github.com/ezpixelplayer/ezplayer-contrib) repository.
-- **Install** takes a folder on the player computer that holds an `ezapp.json`, or an `https` link to a
-  `.tar.gz` archive, such as a GitHub archive link. Every app found in the archive is installed.
-- The trash can uninstalls a package. Its instances stay listed, marked missing, until you remove them.
+Under **Sources**:
 
-Installing again replaces the package and restarts its instances. Apps run with the player's own
-permissions, so install only what you trust.
+- **Example apps**: install or update every sample that ships with the player.
+- **Contributed apps**: install or update everything in the contrib repository. A **branch** can be
+  named to try work that is not released yet; blank means the released apps.
+- a folder on the player computer that holds an `ezapp.json`, or an `https` link to a GitHub
+  repository (a `/tree/<branch>` link picks that branch) or a `.tar.gz` archive. Every app found in the
+  archive is installed.
+
+Installing an app that is already installed replaces it: its instances are stopped, the package is
+swapped, and they start again. **Update** fetches an app again from where it came. The trash can
+uninstalls a package; its instances stay listed, marked missing, until you remove them. Apps run with
+the player's own permissions, so install only what you trust.
 
 ## Runtimes
 
@@ -69,14 +94,14 @@ permissions, so install only what you trust.
 
 ## Schedules
 
-Outside its scheduled time windows an instance is stopped and shows **not scheduled now** on the Apps
+Outside its scheduled time windows an instance is stopped and shows **Stopped as scheduled** on the Apps
 card; its page says "not available right now", and the show page does not list it. When nothing is
 running the show page says so in one line.
 
-**Default Availability Schedule** on the Apps card holds the time windows every instance follows. In its
-details each instance picks **Default (below)** or **Its own time windows**. No time windows, in either
-place, means always. **Event Rate Limit**, below the schedule, caps how many taps a minute the instance
-accepts from all phones together.
+**Options** on the Apps card holds, on its **Schedule** tab, the default time windows every instance
+follows. In its settings each instance picks the default or **Its own time windows**. No time windows,
+in either place, means always. The **event rate limit** in the instance's settings caps how many taps a
+minute the instance accepts from all phones together.
 
 ## Show inputs
 
@@ -88,14 +113,13 @@ POST http://<player>:3000/api/ezp/inputs/<source>/<name>
 ```
 
 The sender chooses both words: `source` says who it is (a board's name, a helper app's setting) and
-`name` says which button or value. An app declares its inputs in its manifest, and each instance's card
-on the Apps card lists them under **Show inputs** with what drives each one: pick a feed from what the
-player has heard, or type `source/name`. The easiest way is to let the sender post once first. A feed
+`name` says which button or value. An app declares its inputs in its manifest, and each instance's
+settings list them under **Inputs** with what drives each one: pick a feed from what the player has
+heard, or type `source/name`. The easiest way is to let the sender post once first. A feed
 is offered only where what it sends fits the input's kind: a bare press or an on/off goes to an
 `event` or `value` input, a number to a `value`, a string to `text`, and a structured value such as
-a wand pose to an `object` input; anything else is not offered. The **Show input events received
-recently** section at the bottom of the card is the view from the other end: everything that has posted
-lately, its last value, who sent it (the instance, when an app posted with its token; otherwise the
+a wand pose to an `object` input; anything else is not offered. The **Inputs** tab under **Options**
+is the view from the other end: everything that has posted lately, its last value, who sent it (the instance, when an app posted with its token; otherwise the
 address), and which instance inputs listen to it, with a **Send to** picker for the ones nothing listens
 to. The app sees the press as an ordinary event whose source says it came from
 an input.

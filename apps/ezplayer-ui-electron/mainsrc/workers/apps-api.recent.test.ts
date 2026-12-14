@@ -13,7 +13,7 @@ function runtime(mappings: AppsState['inputMappings']) {
     return new AppsRuntime(deps);
 }
 
-const entry = { appId: 'g', appDir: '', dataDir: '', inputs: ['pose'], token: 't', running: true, title: 'Game' };
+const entry = { appId: 'g', appDir: '', dataDir: '', inputs: ['pose'], token: 't', running: true, exposure: 'public' as const, title: 'Game' };
 
 describe('recent show inputs', () => {
     it('remembers every post, mapped or not, newest first with a value preview', () => {

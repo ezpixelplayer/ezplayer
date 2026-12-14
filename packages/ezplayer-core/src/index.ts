@@ -117,6 +117,8 @@ export type {
     AppUsage,
     AppTraffic,
     AppInputSender,
+    AppExposure,
+    AppCatalogEntry,
 } from './types/DataTypes';
 
 export {
