@@ -123,6 +123,23 @@ export function getAppsState(): AppsState {
 }
 
 /** Stop every process of an app, so its package can be replaced underneath nothing. */
+/** Stop, forget and (unless kept) delete the data of the named instances. */
+async function removeInstances(names: string[], keepData: boolean): Promise<void> {
+    const gone = new Set(names);
+    for (const name of gone) {
+        await processes.get(name)?.stop();
+        processes.delete(name);
+        overrides.delete(name);
+    }
+    file.instances = file.instances.filter((i) => !gone.has(i.name));
+    file.inputMappings = file.inputMappings.filter((m) => !gone.has(m.instance));
+    await save();
+    if (!keepData) {
+        for (const name of gone) await fsp.rm(appDataDir(showFolder!, name), { recursive: true, force: true });
+    }
+    publish();
+}
+
 async function stopInstancesOf(appId: string): Promise<void> {
     for (const rec of file.instances) {
         const p = processes.get(rec.name);
@@ -377,12 +394,16 @@ async function run(cmd: AppsCommand): Promise<void> {
             publish();
             return;
         case 'uninstall':
-            for (const rec of file.instances) {
-                if (rec.appId !== cmd.appId) continue;
-                await processes.get(rec.name)?.stop();
-                processes.delete(rec.name);
-            }
+            await stopInstancesOf(cmd.appId);
             await uninstallApp(folder, cmd.appId);
+            installed = await scanInstalledApps(folder);
+            publish();
+            return;
+        case 'uninstallAll':
+            for (const app of installed) {
+                await stopInstancesOf(app.id);
+                await uninstallApp(folder, app.id);
+            }
             installed = await scanInstalledApps(folder);
             publish();
             return;
@@ -397,16 +418,15 @@ async function run(cmd: AppsCommand): Promise<void> {
             publish();
             return;
         }
-        case 'removeInstance': {
-            await processes.get(cmd.name)?.stop();
-            processes.delete(cmd.name);
-            file.instances = file.instances.filter((i) => i.name !== cmd.name);
-            file.inputMappings = file.inputMappings.filter((m) => m.instance !== cmd.name);
-            await save();
-            if (!cmd.keepData) await fsp.rm(appDataDir(folder, cmd.name), { recursive: true, force: true });
-            publish();
+        case 'removeInstance':
+            await removeInstances([cmd.name], cmd.keepData === true);
             return;
-        }
+        case 'removeAllInstances':
+            await removeInstances(
+                file.instances.map((i) => i.name),
+                cmd.keepData === true,
+            );
+            return;
         case 'setInstance': {
             const rec = file.instances.find((i) => i.name === cmd.name);
             if (!rec) throw new Error(`no instance named ${cmd.name}`);

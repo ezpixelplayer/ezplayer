@@ -2458,7 +2458,8 @@ the sources asked about so far would install (`id`, `name`, `version`, `descript
 of: `rescan`, `install` (`source`: `{kind:"folder",path}`, `{kind:"url",url}`,
 `{kind:"contrib",branch?}` or `{kind:"examples"}`, with `only: [ids]` to take just some of what the
 source holds; running instances of a replaced app are stopped first), `catalog` (`source`; the answer
-lands in the state), `update`, `uninstall`, `createInstance`, `removeInstance`, `setInstance` (patch
+lands in the state), `update`, `uninstall`, `uninstallAll`, `createInstance`, `removeInstance` and
+`removeAllInstances` (both take `keepData`), `setInstance` (patch
 `enabled`, `exposure`, `schedule`, `title`, `description`, `eventsPerMinute`), `start` and `stop`
 (temporary, against `enabled` and the schedule: the override lasts until the player restarts or the
 schedule next changes what the instance should do; a start or stop that agrees with the settings only

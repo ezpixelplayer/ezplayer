@@ -15,9 +15,6 @@ import {
     IconButton,
     InputAdornment,
     InputLabel,
-    ListItemIcon,
-    ListItemText,
-    Menu,
     MenuItem,
     Paper,
     Radio,
@@ -25,25 +22,20 @@ import {
     Select,
     Stack,
     Switch,
-    Tab,
     Table,
     TableBody,
     TableCell,
     TableHead,
     TableRow,
-    Tabs,
     TextField,
     Tooltip,
     Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import ArticleIcon from '@mui/icons-material/Article';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import InsightsIcon from '@mui/icons-material/Insights';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import SearchIcon from '@mui/icons-material/Search';
@@ -51,6 +43,7 @@ import SettingsIcon from '@mui/icons-material/Settings';
 import StopIcon from '@mui/icons-material/Stop';
 import TuneIcon from '@mui/icons-material/Tune';
 import UpdateIcon from '@mui/icons-material/Update';
+import VisibilityIcon from '@mui/icons-material/Visibility';
 import type {
     AppExposure,
     AppInputDecl,
@@ -130,12 +123,13 @@ const appLabel = (m: { icon?: string; name: string } | undefined, fallback: stri
     m ? `${m.icon ? `${m.icon} ` : ''}${m.name}` : fallback;
 
 type DialogState =
-    | { kind: 'add' }
+    | { kind: 'add'; appId?: string }
     | { kind: 'activity' }
     | { kind: 'options' }
     | { kind: 'settings'; name: string }
-    | { kind: 'details'; name: string }
     | { kind: 'remove'; name: string }
+    | { kind: 'removeAll' }
+    | { kind: 'uninstallAll' }
     | null;
 
 /**
@@ -247,7 +241,7 @@ export const AppsSettings: React.FC = () => {
                 <Button
                     variant="outlined"
                     size="small"
-                    startIcon={<TuneIcon />}
+                    startIcon={<SettingsIcon />}
                     onClick={() => setDialog({ kind: 'options' })}
                 >
                     Options
@@ -276,6 +270,7 @@ export const AppsSettings: React.FC = () => {
 
             <AddInstanceDialog
                 open={dialog?.kind === 'add'}
+                preset={dialog?.kind === 'add' ? dialog.appId : undefined}
                 state={state}
                 busy={busy}
                 command={command}
@@ -289,6 +284,12 @@ export const AppsSettings: React.FC = () => {
                 busy={busy}
                 command={command}
                 onClose={() => setInstallOpen(false)}
+                onAddInstance={(appId) => {
+                    setInstallOpen(false);
+                    setDialog({ kind: 'add', appId });
+                }}
+                onRemoveAll={() => setDialog({ kind: 'removeAll' })}
+                onUninstallAll={() => setDialog({ kind: 'uninstallAll' })}
             />
             <Dialog open={dialog?.kind === 'activity'} onClose={() => setDialog(null)} fullWidth maxWidth="md">
                 <DialogTitle>App activity</DialogTitle>
@@ -316,26 +317,38 @@ export const AppsSettings: React.FC = () => {
                     playerUrl={playerUrl}
                     command={command}
                     onClose={() => setDialog(null)}
+                    onRemove={() => setDialog({ kind: 'remove', name: selected.name })}
                 />
-            )}
-            {selected && dialog?.kind === 'details' && (
-                <Dialog open onClose={() => setDialog(null)} fullWidth maxWidth="sm">
-                    <DialogTitle>
-                        {selected.title ?? appLabel(appsById.get(selected.appId)?.manifest, selected.name)}
-                    </DialogTitle>
-                    <DialogContent>
-                        <Stack spacing={1.5}>
-                            <UsageLine usage={state.usage?.[selected.name]} />
-                            <Report inst={selected} />
-                        </Stack>
-                    </DialogContent>
-                    <DialogActions>
-                        <Button onClick={() => setDialog(null)}>Close</Button>
-                    </DialogActions>
-                </Dialog>
             )}
             {selected && dialog?.kind === 'remove' && (
                 <RemoveDialog inst={selected} command={command} onClose={() => setDialog(null)} />
+            )}
+            {dialog?.kind === 'removeAll' && (
+                <RemoveDialog count={state.instances.length} command={command} onClose={() => setDialog(null)} />
+            )}
+            {dialog?.kind === 'uninstallAll' && (
+                <Dialog open onClose={() => setDialog(null)}>
+                    <DialogTitle>Uninstall {plural(state.apps.length, 'app')}?</DialogTitle>
+                    <DialogContent>
+                        <Typography>
+                            Every app package is deleted from the show folder. Instances stay listed, marked not
+                            installed, and keep their settings and data, so installing the apps again brings them back.
+                        </Typography>
+                    </DialogContent>
+                    <DialogActions>
+                        <Button onClick={() => setDialog(null)}>Cancel</Button>
+                        <Button
+                            color="error"
+                            variant="contained"
+                            onClick={async () => {
+                                await command({ op: 'uninstallAll' });
+                                setDialog(null);
+                            }}
+                        >
+                            Uninstall all
+                        </Button>
+                    </DialogActions>
+                </Dialog>
             )}
         </Box>
     );
@@ -351,15 +364,11 @@ const InstanceRow: React.FC<{
     busy: string | null;
     playerUrl: string;
     command: Command;
-    onOpen: (kind: 'settings' | 'details' | 'remove') => void;
+    onOpen: (kind: 'settings' | 'remove') => void;
 }> = ({ inst, app, defaultSchedule, usage, busy, playerUrl, command, onOpen }) => {
-    const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
     const manifest = app?.manifest;
-    const up = inst.state === 'running' || inst.state === 'starting';
-    const base = `${playerUrl}/apps/${encodeURIComponent(inst.name)}/`;
     const status = describeState(inst, defaultSchedule);
     const exposure = EXPOSURE[inst.exposure ?? 'public'];
-    const intent = inst.enabled && inst.available;
 
     return (
         <Paper variant="outlined" sx={{ px: 1.5, py: 1 }}>
@@ -368,86 +377,15 @@ const InstanceRow: React.FC<{
                     {manifest?.icon ? `${manifest.icon} ` : ''}
                     {inst.title ?? manifest?.name ?? inst.appId}
                 </Typography>
-                <Tooltip title="Enabled: run whenever the schedule allows">
-                    <Switch
-                        size="small"
-                        checked={inst.enabled}
-                        disabled={busy !== null || !manifest}
-                        onChange={(e) =>
-                            void command({ op: 'setInstance', name: inst.name, patch: { enabled: e.target.checked } })
-                        }
-                    />
-                </Tooltip>
-                {up ? (
-                    <Tooltip title={intent ? 'Stop for now; the schedule starts it again next time' : 'Stop'}>
-                        <IconButton
-                            size="small"
-                            disabled={busy !== null}
-                            onClick={() => void command({ op: 'stop', name: inst.name })}
-                        >
-                            <StopIcon />
-                        </IconButton>
-                    </Tooltip>
-                ) : (
-                    <Tooltip title={intent ? 'Start' : 'Start for now, without enabling it'}>
-                        <span>
-                            <IconButton
-                                size="small"
-                                disabled={busy !== null || !manifest}
-                                onClick={() => void command({ op: 'start', name: inst.name })}
-                            >
-                                <PlayArrowIcon />
-                            </IconButton>
-                        </span>
-                    </Tooltip>
-                )}
-                <Tooltip title="Settings of this instance">
-                    <IconButton size="small" onClick={() => onOpen('settings')}>
-                        <SettingsIcon />
-                    </IconButton>
-                </Tooltip>
-                {manifest?.page !== undefined && (
-                    <Tooltip title="Open the visitors' page">
-                        <IconButton size="small" component="a" href={base} target="_blank" rel="noopener">
-                            <OpenInNewIcon />
-                        </IconButton>
-                    </Tooltip>
-                )}
-                <Tooltip title="Remove this instance">
-                    <IconButton size="small" disabled={busy !== null} onClick={() => onOpen('remove')}>
-                        <DeleteIcon />
-                    </IconButton>
-                </Tooltip>
-                <IconButton size="small" aria-label="more" onClick={(e) => setMenuAt(e.currentTarget)}>
-                    <MoreVertIcon />
-                </IconButton>
-                <Menu anchorEl={menuAt} open={menuAt !== null} onClose={() => setMenuAt(null)}>
-                    <MenuItem
-                        onClick={() => {
-                            setMenuAt(null);
-                            onOpen('details');
-                        }}
-                    >
-                        <ListItemIcon>
-                            <ArticleIcon fontSize="small" />
-                        </ListItemIcon>
-                        <ListItemText>Details and log</ListItemText>
-                    </MenuItem>
-                    {manifest?.config !== undefined && (
-                        <MenuItem
-                            component="a"
-                            href={`${base}config/`}
-                            target="_blank"
-                            rel="noopener"
-                            onClick={() => setMenuAt(null)}
-                        >
-                            <ListItemIcon>
-                                <OpenInNewIcon fontSize="small" />
-                            </ListItemIcon>
-                            <ListItemText>The app's own settings page</ListItemText>
-                        </MenuItem>
-                    )}
-                </Menu>
+                <InstanceActions
+                    inst={inst}
+                    manifest={manifest}
+                    busy={busy}
+                    playerUrl={playerUrl}
+                    command={command}
+                    onSettings={() => onOpen('settings')}
+                    onRemove={() => onOpen('remove')}
+                />
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }}>
                 <Chip size="small" label={status.label} color={status.color} />
@@ -465,6 +403,84 @@ const InstanceRow: React.FC<{
     );
 };
 
+/** The enabled switch and the buttons of one instance: on its row, and again at the top of its dialog. */
+const InstanceActions: React.FC<{
+    inst: AppInstanceStatus;
+    manifest: InstalledApp['manifest'];
+    busy: string | null;
+    playerUrl: string;
+    command: Command;
+    onSettings?: () => void;
+    onRemove: () => void;
+}> = ({ inst, manifest, busy, playerUrl, command, onSettings, onRemove }) => {
+    const up = inst.state === 'running' || inst.state === 'starting';
+    const base = `${playerUrl}/apps/${encodeURIComponent(inst.name)}/`;
+    const intent = inst.enabled && inst.available;
+    return (
+        <>
+            <Tooltip title="Enabled: run whenever the schedule allows">
+                <Switch
+                    size="small"
+                    checked={inst.enabled}
+                    disabled={busy !== null || !manifest}
+                    onChange={(e) =>
+                        void command({ op: 'setInstance', name: inst.name, patch: { enabled: e.target.checked } })
+                    }
+                />
+            </Tooltip>
+            {up ? (
+                <Tooltip title={intent ? 'Stop for now; the schedule starts it again next time' : 'Stop'}>
+                    <IconButton
+                        size="small"
+                        disabled={busy !== null}
+                        onClick={() => void command({ op: 'stop', name: inst.name })}
+                    >
+                        <StopIcon />
+                    </IconButton>
+                </Tooltip>
+            ) : (
+                <Tooltip title={intent ? 'Start' : 'Start for now, without enabling it'}>
+                    <span>
+                        <IconButton
+                            size="small"
+                            disabled={busy !== null || !manifest}
+                            onClick={() => void command({ op: 'start', name: inst.name })}
+                        >
+                            <PlayArrowIcon />
+                        </IconButton>
+                    </span>
+                </Tooltip>
+            )}
+            {onSettings && (
+                <Tooltip title="Settings and log of this instance">
+                    <IconButton size="small" onClick={onSettings}>
+                        <SettingsIcon />
+                    </IconButton>
+                </Tooltip>
+            )}
+            {manifest?.config !== undefined && (
+                <Tooltip title="The app's own settings page">
+                    <IconButton size="small" component="a" href={`${base}config/`} target="_blank" rel="noopener">
+                        <TuneIcon />
+                    </IconButton>
+                </Tooltip>
+            )}
+            {manifest?.page !== undefined && (
+                <Tooltip title="The visitors' page">
+                    <IconButton size="small" component="a" href={base} target="_blank" rel="noopener">
+                        <VisibilityIcon />
+                    </IconButton>
+                </Tooltip>
+            )}
+            <Tooltip title="Remove this instance">
+                <IconButton size="small" disabled={busy !== null} onClick={onRemove}>
+                    <DeleteIcon />
+                </IconButton>
+            </Tooltip>
+        </>
+    );
+};
+
 /** Everything about one instance that is not on its row. Changes are saved as each field is left. */
 const InstanceSettingsDialog: React.FC<{
     inst: AppInstanceStatus;
@@ -474,14 +490,24 @@ const InstanceSettingsDialog: React.FC<{
     playerUrl: string;
     command: Command;
     onClose: () => void;
-}> = ({ inst, app, state, busy, playerUrl, command, onClose }) => {
+    onRemove: () => void;
+}> = ({ inst, app, state, busy, playerUrl, command, onClose, onRemove }) => {
     const manifest = app?.manifest;
-    const base = `${playerUrl}/apps/${encodeURIComponent(inst.name)}/`;
     const exposure = inst.exposure ?? 'public';
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
             <DialogTitle>
-                {inst.title ?? appLabel(manifest, inst.name)}
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                    <Box sx={{ flex: 1, minWidth: 140, mr: 1 }}>{inst.title ?? appLabel(manifest, inst.name)}</Box>
+                    <InstanceActions
+                        inst={inst}
+                        manifest={manifest}
+                        busy={busy}
+                        playerUrl={playerUrl}
+                        command={command}
+                        onRemove={onRemove}
+                    />
+                </Box>
                 <Typography variant="body2" color="text.secondary">
                     {appLabel(manifest, inst.appId)}
                     {manifest ? ` v${manifest.version} · ${manifest.runtime}` : ''} · /apps/{inst.name}/
@@ -584,63 +610,52 @@ const InstanceSettingsDialog: React.FC<{
                             command={command}
                         />
                     )}
+                    <Divider />
+                    <UsageLine usage={state.usage?.[inst.name]} />
+                    <Report inst={inst} />
                 </Stack>
             </DialogContent>
             <DialogActions>
-                {manifest?.config !== undefined && (
-                    <Button
-                        component="a"
-                        href={`${base}config/`}
-                        target="_blank"
-                        rel="noopener"
-                        startIcon={<OpenInNewIcon />}
-                        sx={{ mr: 'auto' }}
-                    >
-                        The app's own settings
-                    </Button>
-                )}
                 <Button onClick={onClose}>Close</Button>
             </DialogActions>
         </Dialog>
     );
 };
 
-const RemoveDialog: React.FC<{ inst: AppInstanceStatus; command: Command; onClose: () => void }> = ({
-    inst,
-    command,
-    onClose,
-}) => (
-    <Dialog open onClose={onClose}>
-        <DialogTitle>Remove {inst.title ?? inst.name}?</DialogTitle>
-        <DialogContent>
-            <Typography>
-                The instance stops and its settings are forgotten. Its stored data (scores, uploads) is deleted too
-                unless you keep it.
-            </Typography>
-        </DialogContent>
-        <DialogActions>
-            <Button onClick={onClose}>Cancel</Button>
-            <Button
-                onClick={async () => {
-                    await command({ op: 'removeInstance', name: inst.name, keepData: true });
-                    onClose();
-                }}
-            >
-                Remove, keep data
-            </Button>
-            <Button
-                color="error"
-                variant="contained"
-                onClick={async () => {
-                    await command({ op: 'removeInstance', name: inst.name });
-                    onClose();
-                }}
-            >
-                Remove
-            </Button>
-        </DialogActions>
-    </Dialog>
-);
+/** Remove one instance, or with `count` instead of `inst`, every instance. */
+const RemoveDialog: React.FC<{
+    inst?: AppInstanceStatus;
+    count?: number;
+    command: Command;
+    onClose: () => void;
+}> = ({ inst, count = 0, command, onClose }) => {
+    const remove = async (keepData: boolean) => {
+        await command(
+            inst ? { op: 'removeInstance', name: inst.name, keepData } : { op: 'removeAllInstances', keepData },
+        );
+        onClose();
+    };
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Remove {inst ? (inst.title ?? inst.name) : plural(count, 'instance')}?</DialogTitle>
+            <DialogContent>
+                <Typography>
+                    {inst
+                        ? 'The instance stops and its settings are forgotten.'
+                        : 'They stop and their settings are forgotten.'}{' '}
+                    Stored data (scores, uploads) is deleted too unless you keep it.
+                </Typography>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>Cancel</Button>
+                <Button onClick={() => void remove(true)}>Remove, keep data</Button>
+                <Button color="error" variant="contained" onClick={() => void remove(false)}>
+                    Remove
+                </Button>
+            </DialogActions>
+        </Dialog>
+    );
+};
 
 const Report: React.FC<{ inst: AppInstanceStatus }> = ({ inst }) => {
     const r = inst.report;
@@ -757,13 +772,15 @@ function useContribCatalog(open: boolean, state: AppsState, command: Command): v
 
 const AddInstanceDialog: React.FC<{
     open: boolean;
+    /** The app to start with, when opened from the install list. */
+    preset?: string;
     state: AppsState;
     busy: string | null;
     command: Command;
     onClose: () => void;
     onInstall: () => void;
     onAdded: (name: string) => void;
-}> = ({ open, state, busy, command, onClose, onInstall, onAdded }) => {
+}> = ({ open, preset, state, busy, command, onClose, onInstall, onAdded }) => {
     const [title, setTitle] = useState('');
     const [appId, setAppId] = useState<string | null>(null);
     useContribCatalog(open, state, command);
@@ -776,10 +793,10 @@ const AddInstanceDialog: React.FC<{
         if (!open) return;
         setTitle('');
         const installed = choices.filter((c) => c.installed);
-        setAppId(installed.length === 1 ? installed[0].id : null);
+        setAppId(preset ?? (installed.length === 1 ? installed[0].id : null));
         // Only when the dialog opens; the list changing later must not reset a pick.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open]);
+    }, [open, preset]);
 
     return (
         <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
@@ -952,7 +969,10 @@ const InstallDialog: React.FC<{
     busy: string | null;
     command: Command;
     onClose: () => void;
-}> = ({ open, state, busy, command, onClose }) => {
+    onAddInstance: (appId: string) => void;
+    onRemoveAll: () => void;
+    onUninstallAll: () => void;
+}> = ({ open, state, busy, command, onClose, onAddInstance, onRemoveAll, onUninstallAll }) => {
     const [query, setQuery] = useState('');
     const [branch, setBranch] = useState('');
     const [folder, setFolder] = useState('');
@@ -1035,6 +1055,16 @@ const InstallDialog: React.FC<{
                                 meta={`Installed${a.manifest ? ` v${a.manifest.version} · ${a.manifest.runtime}` : ''} · ${originOf(a.source)}${avail ? ` · v${avail.version} available` : ''}`}
                                 error={a.error}
                             >
+                                {a.manifest && (
+                                    <Button
+                                        size="small"
+                                        startIcon={<AddIcon />}
+                                        disabled={busy !== null}
+                                        onClick={() => onAddInstance(a.id)}
+                                    >
+                                        Add instance
+                                    </Button>
+                                )}
                                 {a.source && (
                                     <Tooltip title="Stop its instances, fetch the package again from where it came, start them again">
                                         <span>
@@ -1209,6 +1239,29 @@ const InstallDialog: React.FC<{
                             Install
                         </Button>
                     </SourceRow>
+
+                    <Divider sx={{ pt: 0.5 }}>Clean up</Divider>
+                    <SourceRow
+                        title="Start over"
+                        text="Remove every instance, or delete every app package. Each asks first."
+                    >
+                        <Button
+                            size="small"
+                            color="error"
+                            disabled={busy !== null || state.instances.length === 0}
+                            onClick={onRemoveAll}
+                        >
+                            Remove all instances
+                        </Button>
+                        <Button
+                            size="small"
+                            color="error"
+                            disabled={busy !== null || state.apps.length === 0}
+                            onClick={onUninstallAll}
+                        >
+                            Uninstall all apps
+                        </Button>
+                    </SourceRow>
                 </Stack>
             </DialogContent>
             <DialogActions>
@@ -1227,33 +1280,36 @@ const OptionsDialog: React.FC<{
     playerUrl: string;
     command: Command;
     onClose: () => void;
-}> = ({ open, state, busy, playerUrl, command, onClose }) => {
-    const [tab, setTab] = useState(0);
-    return (
-        <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-            <DialogTitle sx={{ pb: 0 }}>App options</DialogTitle>
-            <Tabs
-                value={tab}
-                onChange={(_, v: number) => setTab(v)}
-                sx={{ px: 3, borderBottom: 1, borderColor: 'divider' }}
-            >
-                <Tab label="Schedule" />
-                <Tab label="Inputs" />
-                <Tab label="Runtimes" />
-            </Tabs>
-            <DialogContent>
-                <Box sx={{ pt: 1 }}>
-                    {tab === 0 && <AvailabilitySection state={state} busy={busy} command={command} />}
-                    {tab === 1 && <InputsSection state={state} busy={busy} playerUrl={playerUrl} command={command} />}
-                    {tab === 2 && <RuntimeSection state={state} busy={busy} command={command} />}
-                </Box>
-            </DialogContent>
-            <DialogActions>
-                <Button onClick={onClose}>Close</Button>
-            </DialogActions>
-        </Dialog>
-    );
-};
+}> = ({ open, state, busy, playerUrl, command, onClose }) => (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+        <DialogTitle>App options</DialogTitle>
+        <DialogContent>
+            <Stack spacing={1.5} sx={{ pt: 1 }}>
+                <SectionCard title="Availability schedule">
+                    <AvailabilitySection state={state} busy={busy} command={command} />
+                </SectionCard>
+                <SectionCard title="Inputs">
+                    <InputsSection state={state} busy={busy} playerUrl={playerUrl} command={command} />
+                </SectionCard>
+                <SectionCard title="Runtimes">
+                    <RuntimeSection state={state} busy={busy} command={command} />
+                </SectionCard>
+            </Stack>
+        </DialogContent>
+        <DialogActions>
+            <Button onClick={onClose}>Close</Button>
+        </DialogActions>
+    </Dialog>
+);
+
+const SectionCard: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+    <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+            {title}
+        </Typography>
+        {children}
+    </Paper>
+);
 
 // -- availability -------------------------------------------------------------------
 

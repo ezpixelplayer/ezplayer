@@ -1576,10 +1576,13 @@ export type AppsCommand =
     /** Stop its instances, fetch the package again from its recorded source, start them again. */
     | { op: 'update'; appId: string }
     | { op: 'uninstall'; appId: string }
+    /** Uninstall every package. Instances stay listed, marked missing. */
+    | { op: 'uninstallAll' }
     /** `name` is the URL-safe instance name; `title` is what people see and may have caps and spaces. */
     | { op: 'createInstance'; name: string; appId: string; title?: string }
     | { op: 'findPython' }
     | { op: 'removeInstance'; name: string; keepData?: boolean }
+    | { op: 'removeAllInstances'; keepData?: boolean }
     /** `schedule: null` goes back to the apps default; `[]` means always. */
     | {
           op: 'setInstance';

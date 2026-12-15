@@ -23,8 +23,8 @@ instances of the same app are fine: a message board on each of two matrices, or 
 The instance name is part of its page address, `/apps/<name>/`.
 
 The Apps card is the list of instances. Each row has the instance's name, an **enabled** switch, a
-**start or stop** button, its **settings**, a link to its **visitors' page**, a trash can, and a menu
-with its **details and log** and the app's own settings page when it has one. Under the name a pill
+**start or stop** button, its **settings and log** (the gear), the app's own settings page when it has
+one (the sliders), its **visitors' page** (the eye), and a trash can. Under the name a pill
 says what it is doing: **Disabled**, **Running as scheduled**, **Stopped as scheduled**, **Running
 temporarily**, **Stopped temporarily**, or **Failed**; a second pill says who can reach it.
 
@@ -44,13 +44,13 @@ Each instance's **settings** (the gear) hold:
   person, such as a selfie board you walk around with.
 - its **availability schedule**: the default (under Options) or its own time windows.
 - its **event rate limit**, and the **inputs** it accepts (see below).
-- the app's version, and a link to the app's own settings page when it has one.
+- the app's version, links to the app's own settings page and the visitors' page, and the **startup
+  report**: which runtime was used, the port it was given, when it started, when its first status
+  arrived, and the last lines it printed.
 
 The visitors' page is at `http://<player>:3000/apps/<name>/` on the home network, and through the
-show's cloud page when the show page lists apps. **Details and log** shows the startup report: which
-runtime was used, the port it was given, when it started, when its first status arrived, and the last
-lines it printed. The instance's own **data** lives under `<show folder>/apps-data/<name>/`, which a
-reinstall of the app keeps.
+show's cloud page when the show page lists apps. The instance's own **data** lives under
+`<show folder>/apps-data/<name>/`, which a reinstall of the app keeps.
 
 ## Usage
 
@@ -81,9 +81,11 @@ Under **Sources**:
   archive is installed.
 
 Installing an app that is already installed replaces it: its instances are stopped, the package is
-swapped, and they start again. **Update** fetches an app again from where it came. The trash can
-uninstalls a package; its instances stay listed, marked missing, until you remove them. Apps run with
-the player's own permissions, so install only what you trust.
+swapped, and they start again. **Update** fetches an app again from where it came. **Add instance**
+makes an instance of an installed app right from the list. The trash can uninstalls a package; its
+instances stay listed, marked missing, until you remove them. At the bottom, **Remove all instances**
+and **Uninstall all apps** start over, each after asking. Apps run with the player's own permissions,
+so install only what you trust.
 
 ## Runtimes
 
@@ -98,7 +100,7 @@ Outside its scheduled time windows an instance is stopped and shows **Stopped as
 card; its page says "not available right now", and the show page does not list it. When nothing is
 running the show page says so in one line.
 
-**Options** on the Apps card holds, on its **Schedule** tab, the default time windows every instance
+**Options** on the Apps card holds, under **Availability schedule**, the default time windows every instance
 follows. In its settings each instance picks the default or **Its own time windows**. No time windows,
 in either place, means always. The **event rate limit** in the instance's settings caps how many taps a
 minute the instance accepts from all phones together.
@@ -118,7 +120,7 @@ settings list them under **Inputs** with what drives each one: pick a feed from 
 heard, or type `source/name`. The easiest way is to let the sender post once first. A feed
 is offered only where what it sends fits the input's kind: a bare press or an on/off goes to an
 `event` or `value` input, a number to a `value`, a string to `text`, and a structured value such as
-a wand pose to an `object` input; anything else is not offered. The **Inputs** tab under **Options**
+a wand pose to an `object` input; anything else is not offered. The **Inputs** section under **Options**
 is the view from the other end: everything that has posted lately, its last value, who sent it (the instance, when an app posted with its token; otherwise the
 address), and which instance inputs listen to it, with a **Send to** picker for the ones nothing listens
 to. The app sees the press as an ordinary event whose source says it came from
