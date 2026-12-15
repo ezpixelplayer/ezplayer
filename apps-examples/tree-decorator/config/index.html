@@ -10,33 +10,81 @@
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 560px; margin-inline: auto; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   label { display: block; margin: 12px 0 4px; color: var(--dim); font-size: 14px; }
-  select, input[type=number] { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  select, input[type=number], input[type=text] { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .picker { background: var(--panel); border-radius: 8px; padding: 8px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
-  .sw { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-top: 10px; }
+  .check { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--text); }
+  .check input { width: 18px; height: 18px; }
   button { font: inherit; font-weight: 600; color: #1a1405; background: var(--accent); border: 0; border-radius: 10px; padding: 10px 18px; cursor: pointer; }
-  button.quiet { background: var(--panel); color: var(--text); border: 1px solid var(--line); }
   button:disabled { opacity: .5; }
   .hint, #note { color: var(--dim); font-size: 13px; }
   #note.ok { color: var(--ok); } #note.bad { color: var(--bad); }
   .stat { color: var(--dim); font-size: 13px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  td, th { padding: 6px 4px; text-align: left; font-size: 14px; vertical-align: middle; }
+  th { color: var(--dim); font-weight: 500; }
+  td label { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px 0 0; color: var(--text); font-size: 13px; }
+  .meter { width: 100%; min-width: 60px; height: 4px; background: var(--panel); border-radius: 2px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--dim); transition: width .1s linear; }
+  .ana { margin-top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 6px; }
+  #analysis { display: block; width: 100%; height: 110px; }
+  .anaLabels { display: grid; grid-template-columns: 2fr 4fr 2fr 1fr 1fr; gap: 4px; text-align: center; font-size: 12px; color: var(--text); margin-top: 4px; }
+  .anaLabels span { display: block; color: var(--dim); font-size: 11px; }
+  #anaNote { margin-top: 4px; }
+  #audioRows.off { opacity: .5; }
 </style>
 </head>
 <body>
 <h1>&#127876; Tree Decorator</h1>
 <div class="stat" id="stat">Reading...</div>
-<p class="hint">Visitors play from this app's page. The tree is painted onto the model below while they decorate, and the show gets it back after the idle time.</p>
+<p class="hint">Visitors play from this app's page. The tree is painted onto the model below while they decorate, and the show gets it back after the player's idle time.</p>
 
-<label for="model">Model to light up</label>
-<select id="model"><option value="">None</option></select>
-<label for="starModel">Model for the star (optional)</label>
-<select id="starModel"><option value="">None (star stays on top of the tree)</option></select>
+<label>Model to light up</label>
+<div class="picker" id="model"></div>
+<p class="hint">Any model with a render buffer works: a matrix, a strand tree, a mega tree, a custom model.</p>
+
+<label>Model for the star</label>
+<div class="picker" id="starModel"></div>
+
 <div class="grid">
-  <div><label for="fps">Frame rate (fps)</label><input type="number" id="fps" min="5" max="30"></div>
-  <div><label for="idle">Idle time (min)</label><input type="number" id="idle" min="0" max="240"></div>
+  <div>
+    <label for="shape">Tree shape</label>
+    <select id="shape">
+      <option value="tree">Tree outline with a trunk (for matrices)</option>
+      <option value="fill">The whole model is the tree</option>
+    </select>
+  </div>
   <div><label for="max">Max decorations</label><input type="number" id="max" min="5" max="100"></div>
 </div>
-<p class="hint">Idle time: the show takes the display back after this long with no activity (0 keeps the tree lit).</p>
+<h2>Audio</h2>
+<label class="check" style="margin-top:4px"><input type="checkbox" id="audioOn"> React to the show's audio</label>
+<div class="ana">
+  <canvas id="analysis" height="110"></canvas>
+  <div class="anaLabels">
+    <div>Lows<span>40–180 Hz</span></div><div>Mids<span>180 Hz–3.6 kHz</span></div><div>Highs<span>3.6–16 kHz</span></div><div>Level<span>&nbsp;</span></div><div>Beat<span>&nbsp;</span></div>
+  </div>
+  <div class="hint" id="anaNote">Connecting to the audio analysis...</div>
+</div>
+<table>
+  <thead><tr><th>Effect</th><th>Follows</th><th>On</th><th style="width:22%">App drive</th></tr></thead>
+  <tbody id="audioRows">
+    <tr><td>Shake<br><span class="hint">decorations vibrate</span></td><td>Lows</td>
+      <td><label><input type="checkbox" id="shake"> decorations</label></td>
+      <td><div class="meter"><i id="shakeMeter"></i></div></td></tr>
+    <tr><td>Throb<br><span class="hint">brightness pulses</span></td><td>Mids</td>
+      <td><label><input type="checkbox" id="throbTree"> tree</label><label><input type="checkbox" id="throbStar"> star</label><label><input type="checkbox" id="throbDecorations"> decorations</label></td>
+      <td><div class="meter"><i id="throbMeter"></i></div></td></tr>
+    <tr><td>Sparkle<br><span class="hint">white pixel noise</span></td><td>Highs</td>
+      <td><label><input type="checkbox" id="sparkleTree"> tree</label><label><input type="checkbox" id="sparkleStar"> star</label></td>
+      <td><div class="meter"><i id="sparkleMeter"></i></div></td></tr>
+    <tr><td>Flash<br><span class="hint">star lights up</span></td><td>Beats</td>
+      <td><label><input type="checkbox" id="flash"> star</label></td><td></td></tr>
+  </tbody>
+</table>
+<p class="hint" id="audioNote">The bars are the player's analysis as it plays; the thin markers are the smoothed drives the app is using right now (only while the tree is lit with audio on).</p>
+<p class="hint" id="defaults">Frame rate and idle time come from the player (Apps &rarr; Options).</p>
 <div class="row">
   <button id="save">Save</button>
   <span id="note"></span>
@@ -45,22 +93,54 @@
 <script>
   const el = (id) => document.getElementById(id);
   let app;
+  const pickers = {};
   const note = (t, c) => { el('note').textContent = t; el('note').className = c || ''; };
 
   function showStatus(s) {
     if (!s || !Array.isArray(s.decorations)) { el('stat').textContent = 'Waiting for the app to start...'; return; }
     const n = s.decorations.length;
-    el('stat').textContent = ({ off: 'Not set up', lit: 'Live', resting: 'Idle' })[s.phase] + ' · ' + n + ' decoration' + (n === 1 ? '' : 's');
+    const a = s.audio && typeof s.audio === 'object' ? s.audio : { state: s.audio };
+    const audio = a.state === 'active' ? (a.hearing ? 'audio reactive' : 'audio connected, nothing playing')
+      : { connecting: 'waiting for audio', unavailable: 'audio needs Node 22' }[a.state];
+    el('stat').textContent = ({ off: 'Not set up', lit: 'Live', resting: 'Idle' })[s.phase] + ' · ' + n + ' decoration' + (n === 1 ? '' : 's')
+      + (s.grid ? ' · ' + s.grid.width + ' × ' + s.grid.height : '') + (audio ? ' · ' + audio : '');
+    for (const k of ['throb', 'sparkle', 'shake']) el(k + 'Meter').style.width = Math.round(100 * Math.min(1, Math.max(0, Number(a[k]) || 0))) + '%';
   }
-  function addOption(sel, value) {
-    if (value && ![...sel.options].some((o) => o.value === value)) sel.add(new Option(value + ' (not found)', value));
-    sel.value = value || '';
+  // The saved audio settings with the defaults filled in; an old `audio: true` is "on, defaults".
+  function audioOf(a) {
+    const o = a && typeof a === 'object' ? a : {};
+    const bool = (v, dflt) => (typeof v === 'boolean' ? v : dflt);
+    return {
+      on: a === true || o.on === true,
+      throb: { tree: bool(o.throb?.tree, true), star: bool(o.throb?.star, true), decorations: bool(o.throb?.decorations, false) },
+      sparkle: { tree: bool(o.sparkle?.tree, true), star: bool(o.sparkle?.star, false) },
+      shake: bool(o.shake, true),
+      flash: bool(o.flash, true),
+    };
   }
+  function showAudio(a) {
+    el('audioOn').checked = a.on;
+    el('throbTree').checked = a.throb.tree; el('throbStar').checked = a.throb.star; el('throbDecorations').checked = a.throb.decorations;
+    el('sparkleTree').checked = a.sparkle.tree; el('sparkleStar').checked = a.sparkle.star;
+    el('shake').checked = a.shake;
+    el('flash').checked = a.flash;
+    el('audioRows').className = a.on ? '' : 'off';
+  }
+  const audioForm = () => ({
+    on: el('audioOn').checked,
+    throb: { tree: el('throbTree').checked, star: el('throbStar').checked, decorations: el('throbDecorations').checked },
+    sparkle: { tree: el('sparkleTree').checked, star: el('sparkleStar').checked },
+    shake: el('shake').checked,
+    flash: el('flash').checked,
+  });
+  el('audioOn').onchange = () => { el('audioRows').className = el('audioOn').checked ? '' : 'off'; };
+  // A matrix needs the drawn outline; a model that already looks like a tree is filled whole.
+  const shapeFor = (target) => (!target || !target.type || target.type === 'Matrix' ? 'tree' : 'fill');
   const form = () => ({
-    model: el('model').value,
-    starModel: el('starModel').value,
-    fps: Math.min(30, Math.max(5, Number(el('fps').value) || 15)),
-    idleMinutes: Math.min(240, Math.max(0, Number(el('idle').value) || 0)),
+    model: pickers.model.value,
+    starModel: pickers.starModel.value,
+    shape: el('shape').value === 'fill' ? 'fill' : 'tree',
+    audio: audioForm(),
     maxDecorations: Math.min(100, Math.max(5, Number(el('max').value) || 40)),
   });
 
@@ -75,31 +155,120 @@
     el('save').disabled = false;
   };
 
+  // The player's picker when it is there; a plain name box on a player without it.
+  function picker(container, options) {
+    if (window.EZApp.modelPicker) return EZApp.modelPicker(container, options);
+    const input = document.createElement('input');
+    input.type = 'text'; input.value = options.value || '';
+    input.placeholder = options.placeholder + (options.allowNone ? '' : ' (name, or Model/Submodel)');
+    input.oninput = () => options.onChange && options.onChange(input.value.trim(), null);
+    container.appendChild(input);
+    return { get value() { return input.value.trim(); }, set value(v) { input.value = v || ''; }, target: null, ready: Promise.resolve(), refresh: () => Promise.resolve(), destroy() { container.textContent = ''; } };
+  }
+
+  // ---- The audio analysis, live: the page's own socket, drawn at the frame playing now ----
+  const ana = { ws: null, queue: [], offset: 0, retry: 1000, opened: false, onsetAt: -Infinity, lastPlayAt: null, timer: null };
+  const anaNote = (t) => { el('anaNote').textContent = t; };
+  function connectAnalysis() {
+    if (app.apiBase === null) { anaNote('Open this page on the home network to see the analysis.'); return; }
+    const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + app.apiBase + '/api/ezp/audio/analysis';
+    let ws;
+    try { ws = new WebSocket(url); } catch (e) { anaNote('No audio analysis (older player).'); return; }
+    ana.ws = ws;
+    ws.onopen = () => { ana.opened = true; ana.retry = 1000; anaNote('Listening; the bars move while the show plays audio.'); };
+    ws.onmessage = (ev) => {
+      let m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.type === 'hello' && Number.isFinite(m.serverNow)) ana.offset = m.serverNow - Date.now();
+      else if (m.type === 'analysis' && Number.isFinite(m.playAt)) { ana.queue.push(m); if (ana.queue.length > 64) ana.queue.shift(); }
+    };
+    ws.onerror = () => ws.close();
+    ws.onclose = () => {
+      if (ana.ws !== ws) return;
+      ana.ws = null; ana.queue = [];
+      anaNote(ana.opened ? 'Audio analysis disconnected; reconnecting...' : 'No audio analysis (older player).');
+      ana.timer = setTimeout(connectAnalysis, ana.retry);
+      ana.retry = Math.min(ana.retry * 2, 30000);
+    };
+  }
+  // The frame playing now on the player clock: frames are dropped once the next one is due; none within a second means silence.
+  function frameNow(now = Date.now()) {
+    const t = now + ana.offset, q = ana.queue;
+    while (q.length > 1 && q[1].playAt <= t) q.shift();
+    const f = q[0];
+    return f && Math.abs(f.playAt - t) <= 1000 ? f : null;
+  }
+  const GROUPS = [[0, 1], [2, 5], [6, 7]];
+  function drawAnalysis(now = Date.now()) {
+    const c = el('analysis'), dpr = window.devicePixelRatio || 1;
+    const cw = Math.max(1, Math.round((c.clientWidth || 300) * dpr)), ch = Math.round(110 * dpr);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+    const ctx = c.getContext('2d');
+    const f = frameNow(now);
+    if (f && f.playAt !== ana.lastPlayAt) { ana.lastPlayAt = f.playAt; if (f.onset) ana.onsetAt = now; }
+    ctx.clearRect(0, 0, cw, ch);
+    const top = 4 * dpr, floor = ch - 2 * dpr, span = floor - top;
+    // Columns match the labels under the canvas: 8 band slots, a level slot, a beat slot (10 in all).
+    const slot = cw / 10;
+    const bar = (i, v, color) => {
+      const x = i * slot + slot * 0.2, w = slot * 0.6, h = Math.max(dpr, v * span);
+      ctx.fillStyle = color; ctx.fillRect(x, floor - h, w, h);
+    };
+    const style = getComputedStyle(document.documentElement);
+    const accent = style.getPropertyValue('--accent').trim() || '#ffc83a', dim = style.getPropertyValue('--line').trim() || '#2a3040';
+    for (let i = 0; i < 8; i++) bar(i, f ? Math.min(1, Math.max(0, Number(f.bands && f.bands[i]) || 0)) : 0, f ? accent : dim);
+    ctx.fillStyle = dim; // group separators
+    for (const g of [2, 6]) ctx.fillRect(g * slot - dpr / 2, top, dpr, span);
+    ctx.fillRect(8 * slot - dpr / 2, top, dpr, span);
+    bar(8, f ? Math.min(1, Math.max(0, Number(f.level) || 0)) : 0, f ? '#2aff5a' : dim);
+    const lit = now - ana.onsetAt < 120;
+    ctx.fillStyle = lit ? '#ff6b6b' : dim;
+    ctx.beginPath(); ctx.arc(9.5 * slot, (top + floor) / 2, slot * 0.3, 0, Math.PI * 2); ctx.fill();
+  }
+  function animateAnalysis() { drawAnalysis(); requestAnimationFrame(animateAnalysis); }
+
+  async function showDefaults() {
+    if (app.apiBase === null) return;
+    try {
+      const d = await fetch(app.apiBase + '/api/ezp/apps/defaults', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+      el('defaults').textContent = 'Player defaults in use: ' + d.fps + ' fps, the show takes the display back after '
+        + (d.idleMinutes > 0 ? d.idleMinutes + ' idle minute' + (d.idleMinutes === 1 ? '' : 's') : 'never (the tree stays lit)') + '. Change them under Apps → Options.';
+    } catch (e) { /* an older player: the hint already says where they come from */ }
+  }
+
   async function init() {
     app = EZApp.connect();
     try { await app.ready; } catch (e) { note('Could not reach the player: ' + e.message, 'bad'); return; }
     app.onStatus(showStatus);
     let s = null;
     try { s = await app.get('private', 'settings'); } catch (e) { /* not readable here; the form keeps its defaults */ }
-    el('fps').value = s?.fps ?? 15; el('idle').value = s?.idleMinutes ?? 15; el('max').value = s?.maxDecorations ?? 40;
-    try {
-      if (app.apiBase === null) throw new Error('open this page on the home network to list the models');
-      const t = await fetch(app.apiBase + '/api/ezp/overlays/targets').then((r) => r.json());
-      const sorted = (min) => (t.targets || []).filter((x) => (x.width || 0) >= min[0] && (x.height || 0) >= min[1])
-        .sort((a, b) => a.model.localeCompare(b.model, undefined, { sensitivity: 'base' }));
-      sorted([3, 5]).forEach((x) => el('model').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
-      sorted([1, 1]).forEach((x) => el('starModel').add(new Option(x.model + ' (' + x.width + ' × ' + x.height + ')', x.model)));
-    } catch (e) { note('Could not list models: ' + e.message, 'bad'); }
-    addOption(el('model'), s?.model);
-    addOption(el('starModel'), s?.starModel);
+    el('max').value = s?.maxDecorations ?? 40;
+    el('shape').value = s?.shape === 'fill' ? 'fill' : 'tree';
+    showAudio(audioOf(s?.audio));
+    pickers.model = picker(el('model'), {
+      value: s?.model || '', placeholder: 'Search models', allowNone: false, min: { nodes: 15 },
+      // The shape follows the model the owner picks; the select stays theirs to change afterwards.
+      onChange: (value, target) => { el('shape').value = shapeFor(target || pickers.model.target); },
+    });
+    pickers.starModel = picker(el('starModel'), {
+      value: s?.starModel || '', placeholder: 'Search models', allowNone: true, noneLabel: 'None: star stays on top of the tree',
+      submodels: true, min: { nodes: 1 },
+    });
+    // A tree saved before shapes existed gets the shape its model suggests.
+    if (s?.model && !s.shape) pickers.model.ready.then(() => { el('shape').value = shapeFor(pickers.model.target); });
+    showDefaults();
+    connectAnalysis();
+    animateAnalysis();
     el('save').disabled = false;
   }
   el('save').disabled = true;
-  // The player serves the SDK next to every app page, on the LAN and through the cloud.
-  const sdk = document.createElement('script');
-  sdk.src = '_sdk.js'; sdk.onload = init;
-  sdk.onerror = () => note('Could not load the app SDK.', 'bad');
-  document.head.appendChild(sdk);
+  // The player serves the SDK and the model picker next to every app page; the picker is optional.
+  const load = (src, onload, onerror) => {
+    const sc = document.createElement('script');
+    sc.src = src; sc.onload = onload; sc.onerror = onerror;
+    document.head.appendChild(sc);
+  };
+  load('_sdk.js', () => load('_picker.js', init, init), () => note('Could not load the app SDK.', 'bad'));
 </script>
 </body>
 </html>

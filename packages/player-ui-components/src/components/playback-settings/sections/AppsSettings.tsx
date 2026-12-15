@@ -45,6 +45,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UpdateIcon from '@mui/icons-material/Update';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import type {
+    AppDefaults,
     AppExposure,
     AppInputDecl,
     AppInputMapping,
@@ -58,14 +59,14 @@ import type {
     CloudPollScheduleEntry,
     InstalledApp,
 } from '@ezplayer/ezplayer-core';
-import { inputAccepts } from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS, inputAccepts } from '@ezplayer/ezplayer-core';
 import { Box } from '../../box/Box';
 import { useFrameServerUrl } from '../../../hooks/useFrameServerUrl';
 import { WindowListEditor } from './WindowListEditor';
 
 export const APPS_SETTINGS_SECTION_KEY = 'apps';
 
-const EMPTY: AppsState = { apps: [], instances: [], defaultSchedule: [], inputMappings: [] };
+const EMPTY: AppsState = { apps: [], instances: [], defaultSchedule: [], defaults: APP_DEFAULTS, inputMappings: [] };
 const POLL_MS = 3000;
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -466,10 +467,19 @@ const InstanceActions: React.FC<{
                 </Tooltip>
             )}
             {manifest?.page !== undefined && (
-                <Tooltip title="The visitors' page">
-                    <IconButton size="small" component="a" href={base} target="_blank" rel="noopener">
-                        <VisibilityIcon />
-                    </IconButton>
+                <Tooltip title={up ? "The visitors' page" : 'The visitors\u2019 page, once the app is running'}>
+                    <span>
+                        <IconButton
+                            size="small"
+                            component="a"
+                            href={base}
+                            target="_blank"
+                            rel="noopener"
+                            disabled={!up}
+                        >
+                            <VisibilityIcon />
+                        </IconButton>
+                    </span>
                 </Tooltip>
             )}
             <Tooltip title="Remove this instance">
@@ -1285,6 +1295,9 @@ const OptionsDialog: React.FC<{
         <DialogTitle>App options</DialogTitle>
         <DialogContent>
             <Stack spacing={1.5} sx={{ pt: 1 }}>
+                <SectionCard title="Defaults for apps">
+                    <DefaultsSection state={state} busy={busy} command={command} />
+                </SectionCard>
                 <SectionCard title="Availability schedule">
                     <AvailabilitySection state={state} busy={busy} command={command} />
                 </SectionCard>
@@ -1301,6 +1314,64 @@ const OptionsDialog: React.FC<{
         </DialogActions>
     </Dialog>
 );
+
+/** What every app assumes unless its own settings say otherwise; apps read these from the player. */
+const DefaultsSection: React.FC<{ state: AppsState; busy: string | null; command: Command }> = ({
+    state,
+    busy,
+    command,
+}) => {
+    const d = state.defaults;
+    const set = (patch: Partial<AppDefaults>) => void command({ op: 'setDefaults', defaults: patch });
+    return (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <Typography color="text.secondary" variant="body2">
+                Apps read these from the player instead of asking for them one app at a time.
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+                <FormControl size="small" sx={{ minWidth: 180 }}>
+                    <InputLabel id="apps-fps">Frame rate</InputLabel>
+                    <Select
+                        labelId="apps-fps"
+                        label="Frame rate"
+                        value={APP_FPS_CHOICES.includes(d.fps) ? d.fps : 'other'}
+                        disabled={busy !== null}
+                        onChange={(e) => {
+                            if (e.target.value !== 'other') set({ fps: Number(e.target.value) });
+                        }}
+                    >
+                        {APP_FPS_CHOICES.map((n) => (
+                            <MenuItem key={n} value={n}>
+                                {n} fps
+                            </MenuItem>
+                        ))}
+                        {!APP_FPS_CHOICES.includes(d.fps) && <MenuItem value="other">{d.fps} fps</MenuItem>}
+                    </Select>
+                </FormControl>
+                <TextField
+                    size="small"
+                    type="number"
+                    label="Idle minutes"
+                    defaultValue={d.idleMinutes}
+                    inputProps={{ min: 0, max: 1440 }}
+                    disabled={busy !== null}
+                    helperText="Give the display back after this long without visitors; 0 keeps it."
+                    onBlur={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n !== d.idleMinutes) set({ idleMinutes: n });
+                    }}
+                    sx={{ width: 200 }}
+                />
+            </Box>
+            <Typography color="text.secondary" variant="caption">
+                20 and 40 fps line up with most sequences. Apps get these as EZP_FPS and EZP_IDLE_MINUTES when they
+                start, and the live values from /api/ezp/apps/defaults.
+            </Typography>
+        </Box>
+    );
+};
+
+const APP_FPS_CHOICES = [10, 20, 25, 30, 40, 50, 60];
 
 const SectionCard: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
     <Paper variant="outlined" sx={{ p: 1.5 }}>

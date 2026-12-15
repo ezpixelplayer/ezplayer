@@ -100,7 +100,9 @@ Outside its scheduled time windows an instance is stopped and shows **Stopped as
 card; its page says "not available right now", and the show page does not list it. When nothing is
 running the show page says so in one line.
 
-**Options** on the Apps card holds, under **Availability schedule**, the default time windows every instance
+**Options** on the Apps card holds, under **Defaults for apps**, the frame rate and idle time every app
+is told to use (20 or 40 fps line up with most sequences; the idle time is how long without visitors
+before an app gives the display back), and under **Availability schedule**, the default time windows every instance
 follows. In its settings each instance picks the default or **Its own time windows**. No time windows,
 in either place, means always. The **event rate limit** in the instance's settings caps how many taps a
 minute the instance accepts from all phones together.
@@ -132,6 +134,32 @@ The player's API for apps is small and plain HTTP. See the [Apps API](../referen
 in the reference: the manifest format, the environment an app process gets, events in, status out,
 documents, and the page SDK. The tetris example in the source tree, `apps-examples/tetris/`, uses
 all of it in a few hundred lines.
+
+A Node app does not have to write that glue itself. The player ships an **app library** and writes
+it into the show folder at every show load, so every app imports the running player's version with
+no build step and nothing to update:
+
+```js
+import { pathToFileURL } from 'node:url';
+const ezp = await import(pathToFileURL(process.env.EZP_APP_LIB).href);
+const settings = ezp.settings((raw) => ({ model: String(raw.model ?? '') }));
+await settings.start();
+ezp.events((ev) => game.handle(ev.data));
+await ezp.loop(async () => {
+    if (!lit) return false;
+    tree ??= await ezp.lease({ target: settings.value.model, name: 'My Game' });
+    paint(tree.payload, tree.width, tree.height);
+    if (!(await tree.send())) tree = undefined;
+    return true;
+});
+```
+
+It covers the settings document (re-read every few seconds, with the owner's **defaults** for frame
+rate and idle time), the events long poll, status out, documents, overlay leases on any model or
+submodel, who is present (the visitor pages the player has heard from, with join and leave
+callbacks), the audio analysis feed, and a frame loop that runs at the owner's frame rate while
+painting. The tree decorator example is built on it. The same text is served at `/apps/_app.mjs` for
+a look. Settings pages get a shared **model picker** the same way, loaded next to the page SDK.
 
 An app paints the lights through an [overlay lease](../reference/api.md#overlay-leases-apiezpoverlays).
 A game opens an **exclusive** lease on its model: while it holds the lease no other game can take

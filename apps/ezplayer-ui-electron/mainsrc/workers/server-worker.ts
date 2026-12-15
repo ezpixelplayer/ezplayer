@@ -68,6 +68,7 @@ import {
     setDefaultBrightness,
 } from './brightness-settings.js';
 import { AudioStreamEncoder } from './audio-stream-encoder.js';
+import { AudioAnalyzer, type AnalysisFrame } from './audio-analysis.js';
 import { BufferPool } from '@ezplayer/epp';
 import { ZstdCodec, ZstdSimple } from 'zstd-codec';
 import type {
@@ -1233,6 +1234,81 @@ function sendAudioFrame(frame: Uint8Array, toCloud: boolean): void {
 
 // -- cloud audio bridge ---------------------------------------------------------
 // Outbound socket to the relay. Binary frames go up; the relay sends text
+// -- audio analysis for apps -----------------------------------------------------
+// `ws://<player>/api/ezp/audio/analysis` pushes one small JSON frame per block of the
+// show's audio (see audio-analysis.ts), stamped with the player-clock time it is for,
+// so an app can flash on the beat without decoding anything. Runs only while someone
+// listens, or polls `GET /api/ezp/audio/analysis` for the latest frames.
+
+const ANALYSIS_INTERVAL_MS = 50;
+const ANALYSIS_RECENT_MAX = 48;
+const ANALYSIS_POLL_LINGER_MS = 10_000;
+const analysisClients = new Set<WebSocket>();
+const analysisWss = new WebSocketServer({ noServer: true });
+let analyzer: AudioAnalyzer | undefined;
+let analysisTimer: NodeJS.Timeout | undefined;
+let analysisAfterSeq = 0;
+const analysisRecent: AnalysisFrame[] = [];
+let analysisPollUntil = 0;
+
+function attachAudioAnalysisUpgrade(server: ReturnType<typeof createServer>): void {
+    server.on('upgrade', (req, socket, head) => {
+        const pathname = (req.url ?? '').split('?')[0];
+        if (pathname !== '/api/ezp/audio/analysis') return; // leave for the other upgrade handlers
+        analysisWss.handleUpgrade(req, socket, head, (ws) => {
+            analysisClients.add(ws);
+            const leave = () => {
+                analysisClients.delete(ws);
+                ensureAnalysisPump();
+            };
+            ws.on('close', leave);
+            ws.on('error', leave);
+            ws.on('message', () => {});
+            ws.send(JSON.stringify({ type: 'hello', serverNow: rtcNow() }));
+            ensureAnalysisPump();
+        });
+    });
+}
+
+function ensureAnalysisPump(): void {
+    if (analysisClients.size === 0 && Date.now() > analysisPollUntil) {
+        if (analysisTimer) {
+            clearInterval(analysisTimer);
+            analysisTimer = undefined;
+            analysisRecent.length = 0;
+        }
+        return;
+    }
+    if (analysisTimer) return;
+    analysisAfterSeq = curAudioRing?.latestSeq ?? 0;
+    analyzer ??= new AudioAnalyzer();
+    analysisTimer = setInterval(analysisTick, ANALYSIS_INTERVAL_MS);
+}
+
+function analysisTick(): void {
+    if (analysisClients.size === 0 && Date.now() > analysisPollUntil) {
+        ensureAnalysisPump();
+        return;
+    }
+    if (!curAudioRing || !analyzer) return;
+    for (const chunk of curAudioRing.readAfter(analysisAfterSeq)) {
+        analysisAfterSeq = chunk.seq;
+        for (const frame of analyzer.push(chunk)) {
+            analysisRecent.push(frame);
+            if (analysisRecent.length > ANALYSIS_RECENT_MAX) analysisRecent.shift();
+            const json = JSON.stringify(frame);
+            for (const ws of analysisClients) {
+                if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64 * 1024) continue;
+                try {
+                    ws.send(json);
+                } catch {
+                    /* per-client */
+                }
+            }
+        }
+    }
+}
+
 // control messages (listener counts) down. Dialed whenever the cloud asks
 // (unless the audio mode is `never`); audio only flows while wanted.
 
@@ -3006,6 +3082,15 @@ async function startServer(config: ServerWorkerData) {
     // API: GET /api/ezp/time - server Date.now() for client clock-offset estimation
     // Client measures RTT and computes offset = serverTime - clientTime + RTT/2
     // ----------------------------------------------
+    // The latest analysis frames for pollers; polling keeps the analyzer running a while.
+    router.get('/api/ezp/audio/analysis', (ctx) => {
+        ctx.set('Access-Control-Allow-Origin', '*');
+        ctx.set('Cache-Control', 'no-store');
+        analysisPollUntil = Date.now() + ANALYSIS_POLL_LINGER_MS;
+        ensureAnalysisPump();
+        ctx.body = { serverNow: rtcNow(), frames: analysisRecent };
+    });
+
     router.get('/api/ezp/time', async (ctx) => {
         ctx.set('Access-Control-Allow-Origin', '*');
         ctx.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -3239,6 +3324,7 @@ async function startServer(config: ServerWorkerData) {
     attachRemoteAccessUpgrade(httpServer, '/terminal', terminalWss, terminalEndpointEnabled);
     attachRemoteAccessUpgrade(httpServer, '/filemanager', fileManagerWss, fileManagerEndpointEnabled);
     attachAudioStreamUpgrade(httpServer);
+    attachAudioAnalysisUpgrade(httpServer);
     attachAppsLiveUpgrade(httpServer, appsRuntime);
 
     // ----------------------------

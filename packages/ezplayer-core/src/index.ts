@@ -119,6 +119,8 @@ export type {
     AppInputSender,
     AppExposure,
     AppCatalogEntry,
+    AppDefaults,
+    AppClientPresence,
 } from './types/DataTypes';
 
 export {
@@ -126,6 +128,7 @@ export {
     controllerRefreshMode,
     SUPPORT_BUNDLE_LEVELS,
     isSupportBundleLevel,
+    APP_DEFAULTS,
 } from './types/DataTypes';
 
 export type {

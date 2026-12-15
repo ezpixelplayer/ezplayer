@@ -14,14 +14,23 @@ import type {
     CloudPollScheduleEntry,
     InstalledApp,
 } from '@ezplayer/ezplayer-core';
-import { findMatchingScheduleEntry } from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS, findMatchingScheduleEntry } from '@ezplayer/ezplayer-core';
 import { logsDir } from '../applog.js';
 import { playWorkerAudio, playWorkerOverlay } from '../ipcezplayer.js';
 import { broadcastToWebSocket, getServerStatus, setAppsAuth, type AppsAuthEntry } from '../server-worker-manager.js';
 import { examplesDir, installApps, readCatalog, uninstallApp } from './apps-install.js';
 import { APP_NAME_RE, runsHere } from './apps-manifest.js';
 import { checkPython, findPythonCandidates, resetRuntimeCache } from './apps-runtime.js';
-import { appDataDir, loadAppsFile, saveAppsFile, scanInstalledApps, type AppsFile } from './apps-store.js';
+import {
+    appDataDir,
+    appLibPath,
+    cleanDefaults,
+    loadAppsFile,
+    saveAppsFile,
+    scanInstalledApps,
+    writeAppLib,
+    type AppsFile,
+} from './apps-store.js';
 import { sweepStale, writeRunning, type RunningFile } from './apps-stale.js';
 import { AppProcess } from './apps-supervisor.js';
 import { UsageLedger, usageFilePath, type RunningInstance } from './apps-usage.js';
@@ -33,7 +42,7 @@ const USAGE_SAVE_MS = 60_000;
 const SENDER_ACTIVE_MS = 15_000;
 
 let showFolder: string | undefined;
-let file: AppsFile = { instances: [], defaultSchedule: [], inputMappings: [] };
+let file: AppsFile = { instances: [], defaultSchedule: [], defaults: { ...APP_DEFAULTS }, inputMappings: [] };
 let installed: InstalledApp[] = [];
 const processes = new Map<string, AppProcess>();
 let lastError: string | undefined;
@@ -112,6 +121,7 @@ export function getAppsState(): AppsState {
         apps: installed,
         instances: file.instances.map(statusOf),
         defaultSchedule: file.defaultSchedule,
+        defaults: file.defaults,
         pythonPath: file.pythonPath,
         pythonCandidates,
         inputMappings: file.inputMappings,
@@ -122,7 +132,6 @@ export function getAppsState(): AppsState {
     };
 }
 
-/** Stop every process of an app, so its package can be replaced underneath nothing. */
 /** Stop, forget and (unless kept) delete the data of the named instances. */
 async function removeInstances(names: string[], keepData: boolean): Promise<void> {
     const gone = new Set(names);
@@ -140,6 +149,7 @@ async function removeInstances(names: string[], keepData: boolean): Promise<void
     publish();
 }
 
+/** Stop every process of an app, so its package can be replaced underneath nothing. */
 async function stopInstancesOf(appId: string): Promise<void> {
     for (const rec of file.instances) {
         const p = processes.get(rec.name);
@@ -221,6 +231,8 @@ function spawnFor(rec: AppInstanceRecord): AppProcess | undefined {
             dataDir: appDataDir(showFolder, rec.name),
             showFolder,
             apiPort,
+            libFile: appLibPath(showFolder),
+            defaults: file.defaults,
             pythonPath: file.pythonPath,
             logFile: path.join(logsDir(), 'apps', `${rec.name}.log`),
         },
@@ -295,6 +307,7 @@ export async function appsLoadShow(folder: string): Promise<void> {
     overrides.clear();
     if (catalog.length === 0) catalog = await readCatalog({ kind: 'examples' }).catch(() => []);
     await sweepStale(folder);
+    await writeAppLib(folder).catch((err) => console.error('[apps] could not write the app library:', err));
     file = await loadAppsFile(folder);
     usage = await UsageLedger.load(usageFilePath(folder));
     lastUsageSave = Date.now();
@@ -465,6 +478,11 @@ async function run(cmd: AppsCommand): Promise<void> {
         }
         case 'restart':
             await processes.get(cmd.name)?.restart();
+            publish();
+            return;
+        case 'setDefaults':
+            file.defaults = cleanDefaults(cmd.defaults, file.defaults);
+            await save();
             publish();
             return;
         case 'setDefaultSchedule':

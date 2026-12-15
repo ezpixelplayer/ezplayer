@@ -1503,11 +1503,22 @@ export interface AppRecentInput {
     sender?: AppInputSender;
 }
 
+/** What the owner wants every app to assume unless its own settings say otherwise. */
+export interface AppDefaults {
+    /** Frames per second for overlays; 20 and 40 line up with most sequences. */
+    fps: number;
+    /** Minutes without visitor activity before an app gives the display back; 0 means never. */
+    idleMinutes: number;
+}
+
+export const APP_DEFAULTS: AppDefaults = { fps: 20, idleMinutes: 15 };
+
 export interface AppsState {
     apps: InstalledApp[];
     instances: AppInstanceStatus[];
     /** Empty means always available. */
     defaultSchedule: CloudPollScheduleEntry[];
+    defaults: AppDefaults;
     /** Where python3 was found, or what the owner set. */
     pythonPath?: string;
     /** Pythons found on this computer by `findPython`, for the owner to pick from. */
@@ -1549,11 +1560,20 @@ export type AppStatuses = Record<string, AppStatusSnapshot>;
 export interface AppEvent {
     id: number;
     ts: number;
-    /** `cloud`, `lan`, `card`, or `input:<source>`. */
+    /** `cloud`, `lan`, `card`, `input:<source>`, or `player` for presence events the player adds. */
     source: string;
     /** Who sent it: the page's client id, or the caller's address. */
     client: string;
     data: unknown;
+}
+
+/** A visitor page the player has heard from lately, as `GET /api/ezp/apps/:name/clients` lists them. */
+export interface AppClientPresence {
+    client: string;
+    /** `lan` or `cloud`: where the page reaches the player from. */
+    source: string;
+    firstSeen: number;
+    lastSeen: number;
 }
 
 /**
@@ -1596,6 +1616,7 @@ export type AppsCommand =
     | { op: 'stop'; name: string }
     | { op: 'restart'; name: string }
     | { op: 'setDefaultSchedule'; schedule: CloudPollScheduleEntry[] }
+    | { op: 'setDefaults'; defaults: Partial<AppDefaults> }
     | { op: 'setPythonPath'; path: string }
     | { op: 'setInputMappings'; mappings: AppInputMapping[] }
     /** Forget every usage count. */

@@ -5,8 +5,9 @@
  * The tree and its ornaments for the Tree Decorator app: what visitors may do to it (apply), how it is
  * saved (snapshot / load) and how it is painted onto a grid model (render). No player access here.
  *
- * The tree is drawn in a 300 x 400 space (the visitor page uses the same one); ornaments are stored as
- * 0..1 positions in it, so any grid size works.
+ * Ornaments are stored as 0..1 positions over the model's buffer and sized as a fraction of its width, so
+ * any buffer works. In the "tree" shape the outline is a triangle with a trunk in a virtual 300 x 400
+ * space; in the "fill" shape the whole buffer is the tree (for models that already look like one).
  */
 
 // ---- The tree and its ornaments ----
@@ -19,14 +20,20 @@ const HALF_BASE = 120;
 const TRUNK = { x0: 130, x1: 170, y0: BASE_Y, y1: 390 };
 const TRUNK_COLOR = [96, 56, 24];
 export const DEFAULT_TREE_COLOR = '#1f9d4a';
+export const DEFAULT_STAR_COLOR = '#ffd23a';
 const TREE_BRIGHTNESS = 0.6;
+export const SHAPES_OF_TREE = ['tree', 'fill'];
 
-export const ORNAMENT_RADIUS = { small: 16, medium: 24, large: 34 };
+/** Ornament diameter as a fraction of the buffer width (never under one pixel); the page uses the same. */
+export const ORNAMENT_SIZE = { small: 1 / 12, medium: 1 / 8, large: 1 / 5 };
 export const ORNAMENT_GLOWS = ['none', 'steady', 'twinkle'];
 const HEX = /^#[0-9a-f]{6}$/i;
 
+export const ornamentRadius = (size, width) => Math.max(1, width * ORNAMENT_SIZE[size]) / 2;
 const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const towardsWhite = (c, k) => c.map((v) => v + (255 - v) * k);
 
 function inTree(x, y) {
     if (y < APEX[1] || y > BASE_Y) return false;
@@ -135,27 +142,44 @@ const SHAPES = {
 const MAX_ID = 1_000_000_000;
 
 /** The star on top of the tree: always there, painted under the visitors' ornaments. The page draws the same one. */
-const TOPPER_RADIUS = 20;
-const TOPPER = {
-    id: 0,
-    shape: 'star',
-    color: '#ffd23a',
-    size: 'large',
-    glow: 'steady',
-    x: 150 / VW,
-    y: 34 / VH,
+export const TOPPER = { id: 0, shape: 'star', size: 'medium', glow: 'steady', x: 0.5, y: 34 / VH };
+
+/**
+ * Audio reactivity, all neutral. brightness is a factor (clamped to 0.4..1.6), sparkle the fraction of
+ * pixels flipped white this frame, shake 0..1 of SHAKE_MAX ornament radii, flash 0..1 toward white.
+ */
+export const NO_FX = {
+    tree: { brightness: 1, sparkle: 0 },
+    decorations: { brightness: 1, shake: 0 },
+    star: { brightness: 1, sparkle: 0, flash: 0 },
 };
+const WHITE = [255, 255, 255];
+const SHAKE_MAX = 0.35; // of an ornament's radius
+const SHAKE_HOLD = 2; // frames an ornament keeps one jitter, so it vibrates rather than blurs
+const brightnessOf = (fx) => clamp(fx.brightness, 0.4, 1.6);
+
+/** Brightness factor of an ornament from its glow. */
+function glowOf(d, tMs) {
+    if (d.glow === 'twinkle') return 0.55 + 0.45 * Math.sin(tMs / 250 + d.id * 1.7);
+    return d.glow === 'steady' ? 1 : 0.8;
+}
 
 export class Tree {
     color = DEFAULT_TREE_COLOR;
+    starColor = DEFAULT_STAR_COLOR;
     decorations = [];
     nextId = 1;
     max = 40;
+    /** 'tree': triangle outline with a trunk; 'fill': the whole buffer. A setting, not part of the snapshot. */
+    shape = 'tree';
+    /** Per ornament id, the jitter in use while shaking: { dx, dy } in -1..1 and how many frames it has shown. */
+    jitters = new Map();
 
     load(saved) {
         const s = saved;
         if (!s || typeof s !== 'object') return;
         if (HEX.test(s.treeColor ?? '')) this.color = s.treeColor.toLowerCase();
+        if (HEX.test(s.starColor ?? '')) this.starColor = s.starColor.toLowerCase();
         if (Array.isArray(s.decorations)) {
             this.decorations = s.decorations
                 .map((d) => this.clean(d, d?.id ?? 0))
@@ -175,7 +199,7 @@ export class Tree {
             id,
             shape: d.shape,
             color: d.color.toLowerCase(),
-            size: typeof d.size === 'string' && Object.hasOwn(ORNAMENT_RADIUS, d.size) ? d.size : 'medium',
+            size: typeof d.size === 'string' && Object.hasOwn(ORNAMENT_SIZE, d.size) ? d.size : 'medium',
             glow: ORNAMENT_GLOWS.includes(d.glow) ? d.glow : 'none',
             x: clamp01(x),
             y: clamp01(y),
@@ -217,9 +241,14 @@ export class Tree {
                 if (typeof data.color !== 'string' || !HEX.test(data.color)) return false;
                 this.color = data.color.toLowerCase();
                 return true;
+            case 'starColor':
+                if (typeof data.color !== 'string' || !HEX.test(data.color)) return false;
+                this.starColor = data.color.toLowerCase();
+                return true;
             case 'clear':
                 this.decorations = [];
                 this.color = DEFAULT_TREE_COLOR;
+                this.starColor = DEFAULT_STAR_COLOR;
                 return true;
             default:
                 return false;
@@ -227,66 +256,97 @@ export class Tree {
     }
 
     snapshot() {
-        return { treeColor: this.color, decorations: this.decorations, nextId: this.nextId };
+        return { treeColor: this.color, starColor: this.starColor, decorations: this.decorations, nextId: this.nextId };
     }
 
-    /** Paint just the star, filling a w x h grid (for a model of its own). */
-    renderStar(out, w, h) {
-        out.fill(0);
-        const color = hexToRgb(TOPPER.color);
-        for (let py = 0; py < h; py++) {
-            for (let px = 0; px < w; px++) {
-                const c = SHAPES.star(((px + 0.5) / w) * 2 - 1, ((py + 0.5) / h) * 2 - 1, color);
-                if (!c) continue;
-                const i = (py * w + px) * 3;
-                out[i] = c[0];
-                out[i + 1] = c[1];
-                out[i + 2] = c[2];
-            }
+    /** Whether buffer pixel (px, py) of w x h is tree, trunk or dark, for the current shape. */
+    pixelOf(px, py, w, h) {
+        if (this.shape === 'fill') return 'tree';
+        const x = ((px + 0.5) / w) * VW;
+        const y = ((py + 0.5) / h) * VH;
+        if (inTree(x, y)) return 'tree';
+        if (x >= TRUNK.x0 && x <= TRUNK.x1 && y >= TRUNK.y0 && y <= TRUNK.y1) return 'trunk';
+        return '';
+    }
+
+    /** The star's color right now: its brightness and beat flash applied. */
+    starRgb(fx) {
+        const c = hexToRgb(this.starColor).map((v) => Math.min(255, v * brightnessOf(fx)));
+        return fx.flash > 0 ? towardsWhite(c, clamp(fx.flash, 0, 1)) : c;
+    }
+
+    /** Paint every node of a star model the star color (a 'nodes' lease payload), with the star's fx. */
+    renderStar(out, fx = NO_FX.star, random = Math.random) {
+        const c = this.starRgb(fx);
+        for (let i = 0; i + 2 < out.length; i += 3) {
+            const s = fx.sparkle > 0 && random() < fx.sparkle ? WHITE : c;
+            out[i] = s[0];
+            out[i + 1] = s[1];
+            out[i + 2] = s[2];
         }
     }
 
-    /** Paint the tree (top row first) into an RGB payload for a w x h grid. */
-    render(out, w, h, tMs, withTopper = true) {
+    /**
+     * Paint the tree (top row first) into an RGB payload for a w x h buffer. `fx` is the audio reactivity
+     * per target (see NO_FX); `random` feeds the sparkle and shake, so a test can pin them down.
+     */
+    render(out, w, h, tMs, withTopper = true, fx = NO_FX, random = Math.random) {
         out.fill(0);
-        const tree = hexToRgb(this.color).map((c) => c * TREE_BRIGHTNESS);
+        const tree = hexToRgb(this.color).map((c) => c * TREE_BRIGHTNESS * brightnessOf(fx.tree));
         const set = (px, py, c, k = 1) => {
             const i = (py * w + px) * 3;
-            out[i] = c[0] * k;
-            out[i + 1] = c[1] * k;
-            out[i + 2] = c[2] * k;
+            out[i] = Math.min(255, c[0] * k);
+            out[i + 1] = Math.min(255, c[1] * k);
+            out[i + 2] = Math.min(255, c[2] * k);
         };
+        const sparkle = fx.tree.sparkle;
         for (let py = 0; py < h; py++) {
             for (let px = 0; px < w; px++) {
-                const x = ((px + 0.5) / w) * VW;
-                const y = ((py + 0.5) / h) * VH;
-                if (inTree(x, y)) set(px, py, tree);
-                else if (x >= TRUNK.x0 && x <= TRUNK.x1 && y >= TRUNK.y0 && y <= TRUNK.y1) set(px, py, TRUNK_COLOR);
+                const kind = this.pixelOf(px, py, w, h);
+                if (!kind) continue;
+                if (sparkle > 0 && random() < sparkle) set(px, py, WHITE);
+                else if (kind === 'tree') set(px, py, tree);
+                else set(px, py, TRUNK_COLOR);
             }
         }
-        for (const d of withTopper ? [TOPPER, ...this.decorations] : this.decorations) {
-            const r = d === TOPPER ? TOPPER_RADIUS : ORNAMENT_RADIUS[d.size];
-            const cx = d.x * VW;
-            const cy = d.y * VH;
-            const color = hexToRgb(d.color);
-            const k =
-                d.glow === 'twinkle' ? 0.55 + 0.45 * Math.sin(tMs / 250 + d.id * 1.7) : d.glow === 'steady' ? 1 : 0.8;
-            const x0 = Math.max(0, Math.floor(((cx - r) / VW) * w) - 1);
-            const x1 = Math.min(w - 1, Math.ceil(((cx + r) / VW) * w) + 1);
-            const y0 = Math.max(0, Math.floor(((cy - r) / VH) * h) - 1);
-            const y1 = Math.min(h - 1, Math.ceil(((cy + r) / VH) * h) + 1);
+        const topper = { ...TOPPER, color: this.starColor };
+        const shake = clamp(fx.decorations.shake, 0, 1);
+        if (!(shake > 0)) this.jitters.clear();
+        else
+            for (const id of this.jitters.keys())
+                if (!this.decorations.some((d) => d.id === id)) this.jitters.delete(id);
+        for (const d of withTopper ? [topper, ...this.decorations] : this.decorations) {
+            // Ornaments are round in buffer pixels, whatever the buffer's aspect.
+            const r = ornamentRadius(d.size, w);
+            const isTopper = d === topper;
+            // A shaking ornament jitters up to SHAKE_MAX of its radius, in steps held a couple of frames; its stored position never moves.
+            let j = null;
+            if (shake > 0 && !isTopper) {
+                j = this.jitters.get(d.id);
+                if (!j || j.frames >= SHAKE_HOLD)
+                    this.jitters.set(d.id, (j = { dx: random() * 2 - 1, dy: random() * 2 - 1, frames: 0 }));
+                j.frames++;
+            }
+            const amp = j ? SHAKE_MAX * r * shake : 0;
+            const cx = d.x * w + (j ? j.dx * amp : 0);
+            const cy = d.y * h + (j ? j.dy * amp : 0);
+            const color = isTopper ? this.starRgb(fx.star) : hexToRgb(d.color);
+            const k = glowOf(d, tMs) * (isTopper ? 1 : brightnessOf(fx.decorations));
+            const x0 = Math.max(0, Math.floor(cx - r) - 1);
+            const x1 = Math.min(w - 1, Math.ceil(cx + r) + 1);
+            const y0 = Math.max(0, Math.floor(cy - r) - 1);
+            const y1 = Math.min(h - 1, Math.ceil(cy + r) + 1);
             for (let py = y0; py <= y1; py++) {
                 for (let px = x0; px <= x1; px++) {
-                    const u = (((px + 0.5) / w) * VW - cx) / r;
-                    const v = (((py + 0.5) / h) * VH - cy) / r;
+                    const u = (px + 0.5 - cx) / r;
+                    const v = (py + 0.5 - cy) / r;
                     if (Math.abs(u) > 1 || Math.abs(v) > 1) continue;
                     const c = SHAPES[d.shape](u, v, color);
                     if (c) set(px, py, c, k);
                 }
             }
-            // A small ornament on a coarse grid can fall between pixel centers; always light the one it is on.
-            set(Math.min(w - 1, Math.floor((cx / VW) * w)), Math.min(h - 1, Math.floor((cy / VH) * h)), color, k);
+            // A small ornament on a coarse buffer can fall between pixel centers; always light the one it is on.
+            set(Math.min(w - 1, Math.floor(cx)), Math.min(h - 1, Math.floor(cy)), color, k);
         }
     }
 }
-

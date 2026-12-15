@@ -1,8 +1,8 @@
 {
     "id": "tree-decorator",
     "name": "Tree Decorator",
-    "version": "2",
-    "description": "Visitors hang and recolour ornaments on a tree from their phone and see it light up on your display",
+    "version": "3",
+    "description": "Visitors hang and recolor ornaments on a tree from their phone and see it light up on your display",
     "icon": "🎄",
     "runtime": "node",
     "start": ["tree-decorator.mjs"],
