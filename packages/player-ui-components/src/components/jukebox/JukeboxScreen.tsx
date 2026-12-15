@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 import {
     Button,
     IconButton,
@@ -28,6 +28,7 @@ import { isSequencePlayable } from '@ezplayer/ezplayer-core';
 import { useImageUrl } from '../../util/imageUtils';
 import { QueueAndControlStack } from '../player/QueueAndControlStack';
 import { isSongAllowedForJukebox } from '../../services/jukeboxFilter';
+import { useJukeboxCardMinWidth } from '../../services/jukeboxCardWidth';
 import { deriveAudioStreamOptions, useAudioListenSession } from '../../audio';
 import { useFrameServerUrl } from '../../hooks/useFrameServerUrl';
 
@@ -41,7 +42,18 @@ interface Song {
     artwork?: string;
     localImagePath?: string;
     playlistIds?: string[];
+    tags?: string[];
 }
+
+/** Cards mounted at a time on the jukebox screen; more follow as the list is scrolled. */
+const SONG_PAGE_SIZE = 60;
+
+const NO_TAGS: string[] = [];
+
+const SORT_OPTIONS = [
+    { value: 'artist', label: 'Artist' },
+    { value: 'title', label: 'Title' },
+];
 
 interface SequenceItem {
     id: string;
@@ -604,27 +616,24 @@ export function JukeboxScreen({
     );
     const sequenceData = useSelector((state: RootState) => state.sequences.sequenceData) as SequenceItem[] | undefined;
     const jukeboxSettings = useSelector((state: RootState) => state.playbackSettings.settings.jukebox);
+    const cardMinWidth = useJukeboxCardMinWidth();
     const [searchQuery, setSearchQuery] = useState('');
     const [sortBy, setSortBy] = useState('artist');
     const [selectedPlaylist, setSelectedPlaylist] = useState('all');
     const [selectedFilterTags, setSelectedFilterTags] = useState<string[]>([]);
     const [tagInputValue, setTagInputValue] = useState('');
+    // Typing stays responsive: the list catches up with the text a beat later.
+    const deferredSearchQuery = useDeferredValue(searchQuery);
+    const deferredTagInput = useDeferredValue(tagInputValue);
 
-    // Get available tags from the Redux store
-    const availableTags = useSelector((state: RootState) => state.sequences.tags || []);
+    // Selectors return store references only. A selector that builds a new
+    // array re-renders this screen, and every card on it, on each status push.
+    const availableTags = useSelector((state: RootState) => state.sequences.tags) ?? NO_TAGS;
+    const playlistRecords = useSelector((state: RootState) => state.playlists.playlists);
 
-    const playlists = useSelector((state: RootState) =>
-        state.playlists.playlists.map((playlist: PlaylistRecord) => ({
-            id: playlist.id,
-            name: playlist.title,
-        })),
-    );
-
-    // Get the playlist items (song IDs) for the selected playlist
-    const playlistItems = useSelector((state: RootState) =>
-        selectedPlaylist !== 'all'
-            ? state.playlists.playlists.find((p: PlaylistRecord) => p.id === selectedPlaylist)?.items || []
-            : [],
+    const playlists = useMemo(
+        () => playlistRecords.map((playlist: PlaylistRecord) => ({ id: playlist.id, name: playlist.title })),
+        [playlistRecords],
     );
 
     // Transform sequenceData into songs, filtering by playlist if needed
@@ -649,6 +658,7 @@ export function JukeboxScreen({
                     artwork: song.work?.artwork,
                     localImagePath: song.files?.thumb,
                     vendor: song.sequence?.vendor || '',
+                    tags: song.settings?.tags,
                 })) || [];
 
         if (selectedPlaylist === 'all') {
@@ -656,34 +666,33 @@ export function JukeboxScreen({
         }
 
         // Filter songs to only those in the selected playlist
+        const playlistItems = playlistRecords.find((p: PlaylistRecord) => p.id === selectedPlaylist)?.items ?? [];
         const playlistSongIds = new Set(playlistItems.map((item: PlaylistItem) => item.id));
         return allSongs.filter((song) => playlistSongIds.has(song.id));
-    }, [sequenceData, selectedPlaylist, playlistItems, jukeboxSettings?.excludedTags, jukeboxSettings?.includedTags]);
+    }, [sequenceData, selectedPlaylist, playlistRecords, jukeboxSettings?.excludedTags, jukeboxSettings?.includedTags]);
 
     // Filter and sort songs
     const filteredAndSortedSongs = useMemo(() => {
+        const query = deferredSearchQuery.toLowerCase();
+        const tagQuery = deferredTagInput.toLowerCase();
         return songs
             .filter((song) => {
                 // Text search filter for title/artist
                 const matchesSearch =
-                    song.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                    song.artist.toLowerCase().includes(searchQuery.toLowerCase());
+                    !query || song.title.toLowerCase().includes(query) || song.artist.toLowerCase().includes(query);
+                if (!matchesSearch) return false;
 
                 // Tag filter - if no tags selected and no input, show all songs
-                let matchesTags = true;
-
+                const songTags = song.tags ?? NO_TAGS;
                 if (selectedFilterTags.length > 0) {
                     // If tags are selected, check if song has any of those tags
-                    const songTags = sequenceData?.find((s) => s.id === song.id)?.settings?.tags || [];
-                    matchesTags = selectedFilterTags.some((tag) => songTags.includes(tag));
-                } else if (tagInputValue) {
-                    // If no tags selected but there's input text, filter by that text
-                    const songTags = sequenceData?.find((s) => s.id === song.id)?.settings?.tags || [];
-                    matchesTags =
-                        songTags?.some((tag) => tag.toLowerCase().includes(tagInputValue.toLowerCase())) || false;
+                    return selectedFilterTags.some((tag) => songTags.includes(tag));
                 }
-
-                return matchesSearch && matchesTags;
+                if (tagQuery) {
+                    // If no tags selected but there's input text, filter by that text
+                    return songTags.some((tag) => tag.toLowerCase().includes(tagQuery));
+                }
+                return true;
             })
             .sort((a, b) => {
                 switch (sortBy) {
@@ -695,42 +704,95 @@ export function JukeboxScreen({
                         return 0;
                 }
             });
-    }, [songs, searchQuery, sortBy, selectedFilterTags, tagInputValue, sequenceData]);
+    }, [songs, deferredSearchQuery, sortBy, selectedFilterTags, deferredTagInput]);
 
-    const handlePlay = async (songId: string) => {
-        await dispatch(
-            callImmediateCommand({
-                command: 'playsong',
-                songId,
-                immediate: true,
-                priority: 5,
-                requestId: uuidv4(),
-                source: 'jukebox',
-            }),
-        ).unwrap();
-    };
+    // Only the first page of cards is mounted; more are added as the end of
+    // the list scrolls into reach. Narrowing the list starts again from one page.
+    const [visibleCount, setVisibleCount] = useState(SONG_PAGE_SIZE);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const moreRef = useRef<HTMLDivElement | null>(null);
+    const totalCount = filteredAndSortedSongs.length;
 
-    const handleStop = async (requestId: string) => {
-        await dispatch(callImmediateCommand({ command: 'deleterequest', requestId })).unwrap();
-    };
+    useEffect(() => {
+        setVisibleCount(SONG_PAGE_SIZE);
+    }, [deferredSearchQuery, sortBy, selectedPlaylist, selectedFilterTags, deferredTagInput]);
 
-    const handleQueue = async (songId: string) => {
-        await dispatch(
-            callImmediateCommand({
-                command: 'playsong',
-                songId,
-                immediate: false,
-                priority: 5,
-                requestId: uuidv4(),
-                source: 'jukebox',
-            }),
-        ).unwrap();
-    };
+    useEffect(() => {
+        const sentinel = moreRef.current;
+        if (!sentinel || visibleCount >= totalCount) return;
+        if (typeof IntersectionObserver === 'undefined') {
+            setVisibleCount(totalCount);
+            return;
+        }
+        // Re-created after each page, so a page that does not fill the view asks for the next one.
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                    setVisibleCount((n) => Math.min(n + SONG_PAGE_SIZE, totalCount));
+                }
+            },
+            { root: scrollRef.current, rootMargin: '800px 0px' },
+        );
+        observer.observe(sentinel);
+        return () => observer.disconnect();
+    }, [visibleCount, totalCount]);
 
-    const sortOptions = [
-        { value: 'artist', label: 'Artist' },
-        { value: 'title', label: 'Title' },
-    ];
+    const visibleSongs = useMemo(
+        () => filteredAndSortedSongs.slice(0, visibleCount),
+        [filteredAndSortedSongs, visibleCount],
+    );
+
+    // One stable button set for every card, so a memoized card re-renders only for its own changes.
+    const songButtons = useMemo(() => {
+        const handlePlay = async (songId: string) => {
+            await dispatch(
+                callImmediateCommand({
+                    command: 'playsong',
+                    songId,
+                    immediate: true,
+                    priority: 5,
+                    requestId: uuidv4(),
+                    source: 'jukebox',
+                }),
+            ).unwrap();
+        };
+
+        const handleStop = async (requestId: string) => {
+            await dispatch(callImmediateCommand({ command: 'deleterequest', requestId })).unwrap();
+        };
+
+        const handleQueue = async (songId: string) => {
+            await dispatch(
+                callImmediateCommand({
+                    command: 'playsong',
+                    songId,
+                    immediate: false,
+                    priority: 5,
+                    requestId: uuidv4(),
+                    source: 'jukebox',
+                }),
+            ).unwrap();
+        };
+
+        return [
+            {
+                label: 'Play',
+                action: handlePlay,
+                variant: 'contained' as const,
+                color: 'primary' as const,
+                // Stopping a request is an operator control; a kiosk only starts them.
+                whenPlaying: allowStopControls
+                    ? { label: 'Stop', action: handleStop, color: 'error' as const }
+                    : undefined,
+            },
+            {
+                label: 'Queue',
+                action: handleQueue,
+                variant: 'outlined' as const,
+                color: 'primary' as const,
+            },
+        ];
+    }, [dispatch, allowStopControls]);
 
     return (
         <Box
@@ -763,6 +825,7 @@ export function JukeboxScreen({
                 />
             </Box>
             <Box
+                ref={scrollRef}
                 sx={{
                     flexGrow: 1,
                     padding: isMobile ? 1 : 2,
@@ -854,7 +917,7 @@ export function JukeboxScreen({
                             margin: '0 !important',
                         }}
                     >
-                        <SortDropdown value={sortBy} onChange={setSortBy} options={sortOptions} label="Sort by" />
+                        <SortDropdown value={sortBy} onChange={setSortBy} options={SORT_OPTIONS} label="Sort by" />
                     </Box>
                 </Box>
 
@@ -862,70 +925,35 @@ export function JukeboxScreen({
                 <Box
                     sx={{
                         display: 'grid',
-                        gridTemplateColumns: {
-                            xs: '1fr',
-                            sm: 'repeat(2, 1fr)',
-                            md: 'repeat(3, 1fr)',
-                            lg: 'repeat(4, 1fr)',
-                            xl: 'repeat(5, 1fr)',
-                        },
+                        // As many columns as fit at the minimum card width (a per-device preference),
+                        // sized by the list's own width rather than the window's.
+                        gridTemplateColumns: `repeat(auto-fill, minmax(min(${cardMinWidth}px, 100%), 1fr))`,
                         gap: 2,
                     }}
                 >
-                    {filteredAndSortedSongs.map((song: Song, index: number) => {
-                        // Create buttons configuration for this song
-                        const songButtons = [
-                            {
-                                label: 'Play',
-                                action: handlePlay,
-                                variant: 'contained' as const,
-                                color: 'primary' as const,
-                                // Stopping a request is an operator control; a kiosk only starts them.
-                                whenPlaying: allowStopControls
-                                    ? { label: 'Stop', action: handleStop, color: 'error' as const }
-                                    : undefined,
-                            },
-                            {
-                                label: 'Queue',
-                                action: handleQueue,
-                                variant: 'outlined' as const,
-                                color: 'primary' as const,
-                                isDisabled: (_id: string) => {
-                                    // Example: Disable queue button if song is already queued
-                                    return false; // Implement your logic here
-                                },
-                            },
-                            /*
-                            {
-                                label: 'Vote',
-                                action: (id: string) => {
-                                    // Implement vote functionality with id
-                                    console.log('Vote for song:', id);
-                                },
-                                variant: 'outlined' as const,
-                                color: 'primary' as const,
-                                isDisabled: (id: string) => {
-                                    // Example: Disable vote button for songs that were recently played
-                                    return false; // Implement your logic here
-                                },
-                            },
-                            */
-                        ];
-
-                        return (
-                            <SongCard
-                                key={`${song.id}-${index}`}
-                                id={song.id}
-                                title={song.title}
-                                artist={song.artist}
-                                vendor={song.vendor}
-                                artwork={song.artwork}
-                                localImagePath={song.localImagePath}
-                                buttons={songButtons}
-                            />
-                        );
-                    })}
+                    {visibleSongs.map((song: Song, index: number) => (
+                        <SongCard
+                            key={`${song.id}-${index}`}
+                            id={song.id}
+                            title={song.title}
+                            artist={song.artist}
+                            vendor={song.vendor}
+                            artwork={song.artwork}
+                            localImagePath={song.localImagePath}
+                            buttons={songButtons}
+                        />
+                    ))}
                 </Box>
+                {visibleCount < totalCount && (
+                    <Box ref={moreRef} sx={{ py: 3, textAlign: 'center' }}>
+                        <Typography variant="body2" color="text.secondary">
+                            Showing {visibleCount} of {totalCount} songs. Scroll for more, or search to narrow the list.
+                        </Typography>
+                        <Button size="small" sx={{ mt: 1 }} onClick={() => setVisibleCount(totalCount)}>
+                            Show all
+                        </Button>
+                    </Box>
+                )}
             </Box>
         </Box>
     );
