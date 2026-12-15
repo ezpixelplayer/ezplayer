@@ -5,6 +5,8 @@ export interface OpenControllerReport {
     /** Worth telling the operator about an open sender, such as a forced
      *  local address it could not use. */
     notice?: string;
+    /** The local address an open sender leaves from. */
+    localAddress?: string;
 }
 /** The protocols the data plane can send a controller with, as xLights names them. */
 export type SenderProtocol = 'DDP' | 'E131' | 'ArtNet';

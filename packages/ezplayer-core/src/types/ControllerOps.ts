@@ -1207,6 +1207,8 @@ export interface ControllerSenderStats {
     errors: number;
     bytes: number;
     lastError?: string;
+    /** The local address the sender sends from. */
+    local?: string;
 }
 
 /** Live per-controller health from the playback/status pipeline — the runtime

@@ -11,7 +11,7 @@ on:
     workflow_dispatch: # allow manual runs (build-only; no release unless a tag triggered it)
 
 # Third-party actions are pinned to commit SHAs (tag in the trailing comment). This
-# workflow holds the Apple signing identity; a hijacked action tag is the usual way
+# workflow holds the Apple and Windows signing identities; a hijacked action tag is the usual way
 # CI secrets get exfiltrated. Bump the SHA + comment together when upgrading.
 
 jobs:
@@ -20,12 +20,66 @@ jobs:
     # find-or-create-release races across the matrix). Here jobs only upload their output
     # as workflow artifacts; the single `release` job below assembles one release.
     build:
-        strategy:
-            fail-fast: false
-            matrix:
-                os: [ubuntu-latest, windows-2022]
+        runs-on: ubuntu-latest
 
-        runs-on: ${{ matrix.os }}
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+            - name: Set up Node.js
+              uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+              with:
+                  node-version: 24
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+              with:
+                  version: 10
+                  run_install: false
+                  cache: true
+
+            - name: Install dependencies (workspace root)
+              run: pnpm install --frozen-lockfile
+
+            # The app's `build` runs electron-builder with publish=never (scripts/pack.mjs),
+            # so this produces installers + auto-update metadata (latest*.yml) but uploads
+            # nothing. The depaudit gate also runs here, so a bad bundle fails before release.
+            - name: Build app (no publish)
+              run: pnpm run build
+
+            - name: Run app unit tests
+              run: pnpm --filter ezplayer-ui-electron test
+
+            - name: Upload Linux artifacts
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+              with:
+                  name: release-ubuntu-latest
+                  if-no-files-found: error
+                  retention-days: 5
+                  path: |
+                      apps/ezplayer-ui-electron/release/*.AppImage
+                      apps/ezplayer-ui-electron/release/*.deb
+                      apps/ezplayer-ui-electron/release/*.tar.gz
+                      apps/ezplayer-ui-electron/release/*.yml
+
+    # Windows is its own job because it signs, so it is bound to the `release`
+    # environment (see build-mac). Signing is Azure Artifact Signing, authenticated by
+    # GitHub OIDC: no stored secret. The Azure identity only trusts tokens whose
+    # subject is repo:ezpixelplayer/ezplayer:environment:release.
+    #
+    # Variables (not secrets) in the `release` environment:
+    #   AZURE_CLIENT_ID  application (client) ID of the build identity
+    #   AZURE_TENANT_ID  Entra tenant that holds the ezrgbsigning account
+    # Account, profile and endpoint are in apps/ezplayer-ui-electron/scripts/pack.mjs.
+    #
+    # If the variables are absent the build still succeeds, just unsigned.
+    build-win:
+        runs-on: windows-2022
+        environment: release
+        timeout-minutes: 60
+        permissions:
+            contents: read
+            id-token: write # OIDC token for azure/login
 
         steps:
             - name: Checkout repository
@@ -33,13 +87,11 @@ jobs:
 
             # Use Python 3.11 to satisfy node-gyp/gyp's distutils import
             - name: Set up Python
-              if: matrix.os != 'ubuntu-latest'
               uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
               with:
                   python-version: '3.11'
 
             - name: Set Python for node-gyp (windows)
-              if: matrix.os == 'windows-2022'
               run: |
                   python --version
                   echo "PYTHON=$(where python | head -1)" >> $GITHUB_ENV
@@ -59,34 +111,67 @@ jobs:
             - name: Install dependencies (workspace root)
               run: pnpm install --frozen-lockfile
 
-            # The app's `build` runs `electron-builder --publish never` (see package.json),
-            # so this produces installers + auto-update metadata (latest*.yml) but uploads
-            # nothing. The depaudit gate also runs here, so a bad bundle fails before release.
+            - name: Azure login (OIDC)
+              if: vars.AZURE_CLIENT_ID != ''
+              uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
+              with:
+                  client-id: ${{ vars.AZURE_CLIENT_ID }}
+                  tenant-id: ${{ vars.AZURE_TENANT_ID }}
+                  allow-no-subscriptions: true
+
+            - name: Configure Windows code signing
+              env:
+                  AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+              run: |
+                  if (-not $env:AZURE_CLIENT_ID) {
+                    Write-Output "::warning::AZURE_CLIENT_ID not set; building UNSIGNED Windows installer"
+                    exit 0
+                  }
+                  # The OIDC assertion expires within minutes, before the build reaches
+                  # signing. Fetch the signing token now so the az CLI has it cached.
+                  az account get-access-token --resource https://codesigning.azure.net --output none
+                  if ($LASTEXITCODE -ne 0) { throw "could not get an Azure code signing token" }
+                  "EZP_WIN_SIGN=1" >> $env:GITHUB_ENV
+                  Write-Output "Code signing: enabled"
+
             - name: Build app (no publish)
               run: pnpm run build
+
+            # Fail loudly if we had credentials but the output is not validly signed and
+            # timestamped. The signing certs are short-lived; only the timestamp keeps
+            # the signature valid after they expire.
+            - name: Verify signatures
+              if: env.EZP_WIN_SIGN == '1'
+              run: |
+                  $files = @(Get-ChildItem apps/ezplayer-ui-electron/release/*.exe)
+                  $files += Get-Item apps/ezplayer-ui-electron/release/win-unpacked/EZPlayer.exe
+                  foreach ($f in $files) {
+                    $sig = Get-AuthenticodeSignature $f.FullName
+                    Write-Output "== $($f.Name): $($sig.Status) / $($sig.SignerCertificate.Subject)"
+                    if ($sig.Status -ne 'Valid') { throw "$($f.Name): signature is $($sig.Status)" }
+                    if ($sig.SignerCertificate.Subject -notmatch 'CN=EZRGB LLC') { throw "$($f.Name): unexpected publisher" }
+                    if (-not $sig.TimeStamperCertificate) { throw "$($f.Name): no timestamp" }
+                  }
 
             - name: Run app unit tests
               run: pnpm --filter ezplayer-ui-electron test
 
-            - name: Upload platform artifacts
+            - name: Upload Windows artifacts
               uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
               with:
-                  name: release-${{ matrix.os }}
+                  name: release-windows-2022
                   if-no-files-found: error
                   retention-days: 5
                   path: |
                       apps/ezplayer-ui-electron/release/*.exe
                       apps/ezplayer-ui-electron/release/*.exe.blockmap
-                      apps/ezplayer-ui-electron/release/*.AppImage
-                      apps/ezplayer-ui-electron/release/*.deb
-                      apps/ezplayer-ui-electron/release/*.tar.gz
                       apps/ezplayer-ui-electron/release/*.yml
 
-    # macOS is its own job (not in the matrix above) because it is the ONLY job that
-    # may see the Apple Developer ID signing secrets. Those live in the `release`
-    # GitHub Environment, which is restricted to v* tags + main and (optionally) gated
-    # on a reviewer, so a collaborator cannot mint a signed build from an arbitrary
-    # branch. The Linux/Windows matrix and the self-hosted Pi runner never get them.
+    # macOS is its own job because it holds the Apple Developer ID signing secrets.
+    # Those live in the `release` GitHub Environment, which is restricted to v* tags
+    # + main and (optionally) gated on a reviewer, so a collaborator cannot mint a
+    # signed build from an arbitrary branch. Only build-mac and build-win are bound to
+    # that environment; the Linux job and the self-hosted Pi runner never are.
     #
     # If the environment/secrets are absent the build still succeeds, just unsigned:
     # electron-builder logs "skipped macOS application code signing" and
@@ -294,7 +379,7 @@ jobs:
     # Assemble ONE prerelease from all platforms. Only runs for tag pushes; a
     # workflow_dispatch on a branch builds (above) but does not release.
     release:
-        needs: [build, build-mac, build-pi]
+        needs: [build, build-win, build-mac, build-pi]
         if: startsWith(github.ref, 'refs/tags/')
         runs-on: ubuntu-latest
 
