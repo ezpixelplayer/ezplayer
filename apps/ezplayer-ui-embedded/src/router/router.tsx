@@ -8,6 +8,7 @@ import {
     DiagnosticsSettings,
     DIAGNOSTICS_SETTINGS_SECTION_KEY,
     JukeboxSettings,
+    JUKEBOX_SETTINGS_SECTION_KEY,
     MediaFolderSettings,
     PlayerCloudRegistrationDialog,
     PlayerSettings,
@@ -107,7 +108,7 @@ const EmbeddedSettingsPage = () => {
             content: <ViewerSettings />,
         },
         {
-            key: 'jukebox',
+            key: JUKEBOX_SETTINGS_SECTION_KEY,
             label: 'Jukebox',
             icon: <LibraryMusicIcon sx={{ fontSize: 56 }} />,
             content: <JukeboxSettings />,
@@ -209,7 +210,14 @@ const allMenuRoutes: MenuRoute[] = [
     },
     {
         path: ROUTES.JUKEBOXSCR,
-        element: <JukeboxScreen title="Jukebox" statusArea={getStatusArea()} allowStopControls={!isKiosk} />,
+        element: (
+            <JukeboxScreen
+                title="Jukebox"
+                statusArea={getStatusArea()}
+                allowStopControls={!isKiosk}
+                showSettingsLink={!isKiosk}
+            />
+        ),
         sidebar: { icon: <PlayArrow />, label: 'Jukebox' },
     },
     {
