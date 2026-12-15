@@ -319,6 +319,7 @@ export async function openControllerForDataSend(
                 status: 'open',
                 error: '',
                 notice,
+                localAddress: dsender.client?.localIp,
             };
             dsender.controller = c;
             c.sender = dsender;
@@ -366,6 +367,7 @@ export async function openControllerForDataSend(
                 status: 'open',
                 error: '',
                 notice,
+                localAddress: esender.client?.localIp,
             };
             esender.controller = c;
             c.sender = esender;
