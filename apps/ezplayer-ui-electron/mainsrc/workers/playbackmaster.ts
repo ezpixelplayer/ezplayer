@@ -112,7 +112,8 @@ import { startAsyncCounts, startELDMonitor, startGCLogging } from './perfmon';
 import { begin as hirezTimerBegin } from '../win-hirez-timer/winhirestimer';
 
 import process from 'node:process';
-import { totalmem } from 'node:os';
+import { networkInterfaces, totalmem } from 'node:os';
+import { isIPv4 } from 'node:net';
 import { avgFrameSendTime, FrameSender, OverallFrameSendStats, resetFrameSendStats } from './framesend';
 import { MultiSyncSender, type MultiSyncConfig, type SyncFrameInfo } from './multisync';
 import { fileBaseName } from './pathnames';
@@ -486,6 +487,55 @@ const SEND_ERROR_PASSES = 5;
 const sendErrorRuns = new Map<string, { errors: number; run: number }>();
 /** Set when the main process reports a network interface change; the next sender pass acts on it. */
 let interfacesChangedPending = false;
+/** Senders found on wrong interface, with the one they should use. */
+const misroutedSenders = new Map<string, string>();
+/** The records' Force Local IPs of the current show; a forced interface is the operator's call. */
+let curForceLocalIPs: Record<string, string> = {};
+
+/** This computer's IPv4 networks, re-read every few seconds and on an interface change. */
+let localNets: { address: string; netmask: string }[] = [];
+let localNetsReadAt = 0;
+const LOCAL_NETS_REFRESH_MS = 10_000;
+
+function ipv4ToInt(ip: string): number {
+    return ip.split('.').reduce((n, o) => ((n << 8) | Number(o)) >>> 0, 0);
+}
+
+/** The address of this computer's interface on the same subnet as `ip`, if any. */
+function onLinkInterfaceFor(ip: string): string | undefined {
+    const now = Date.now();
+    if (now - localNetsReadAt > LOCAL_NETS_REFRESH_MS) {
+        localNetsReadAt = now;
+        localNets = Object.values(networkInterfaces())
+            .flat()
+            .filter((i): i is NonNullable<typeof i> => !!i && i.family === 'IPv4' && !i.internal)
+            .map((i) => ({ address: i.address, netmask: i.netmask }));
+    }
+    const target = ipv4ToInt(ip);
+    for (const n of localNets) {
+        const mask = ipv4ToInt(n.netmask);
+        if ((ipv4ToInt(n.address) & mask) === (target & mask)) return n.address;
+    }
+    return undefined;
+}
+
+/**
+ * The interface a sender should use when its socket is bound on another.
+ *
+ * Windows can route a UDP connect() to the wrong interface when the
+ *  target is unreachable, and sends it out the wrong NIC even once
+ *  the target ARPs.
+ * A fresh socket fixes this condition.
+ */
+function senderOffInterface(c: ControllerState): string | undefined {
+    const local = c.report?.localAddress;
+    if (c.report?.status !== 'open' || !local) return undefined;
+    if (c.xlRecord?.forceLocalIP || curForceLocalIPs[c.setup.name]) return undefined;
+    const dest = (c.xlRecord?.fppProxy || c.setup.address)?.trim() ?? '';
+    if (!isIPv4(dest) || !isIPv4(local)) return undefined;
+    const wanted = onLinkInterfaceFor(dest);
+    return wanted && wanted !== local ? wanted : undefined;
+}
 
 /** Whether this pass's error count makes a run long enough to give up on the socket. */
 function sendErrorsPersist(key: string, errors: number | undefined): boolean {
@@ -516,27 +566,34 @@ async function openOrReopenSenders(): Promise<void> {
     const now = Date.now();
     const interfacesChanged = interfacesChangedPending;
     interfacesChangedPending = false;
-    if (interfacesChanged) emitInfo("Network interfaces changed; reopening the controllers' data senders");
+    if (interfacesChanged) {
+        emitInfo("Network interfaces changed; reopening the controllers' data senders");
+        localNetsReadAt = 0;
+    }
     for (const c of controllerStates) {
         if (!c.setup.usable) continue;
 
         const key = c.setup.address?.trim() ?? '';
         const failed = c.report?.status === 'error';
         const recovered = recoveredAddresses.has(key);
+        const misrouted = misroutedSenders.get(key);
         const erring = sendErrorsPersist(key, c.sender?.stats?.()?.errors);
         const why = failed
             ? 'opened on retry'
             : recovered
               ? 'reopened after coming back'
-              : erring
-                ? 'reopened after repeated send errors'
-                : interfacesChanged
-                  ? 'reopened after a network interface change'
-                  : undefined;
+              : misrouted
+                ? `reopened: its socket was sending from ${c.report?.localAddress} instead of ${misrouted}`
+                : erring
+                  ? 'reopened after repeated send errors'
+                  : interfacesChanged
+                    ? 'reopened after a network interface change'
+                    : undefined;
         if (!why) continue;
         // A recovery waits for the gap rather than being thrown away by it.
         if (now - (lastSenderOpen.get(key) ?? 0) < SENDER_OPEN_GAP_MS) continue;
         recoveredAddresses.delete(key);
+        misroutedSenders.delete(key);
         sendErrorRuns.delete(key);
         lastSenderOpen.set(key, now);
 
@@ -549,7 +606,8 @@ async function openOrReopenSenders(): Promise<void> {
             if (at >= 0) job.senders[at] = jobSender;
             else job.senders.push(jobSender);
 
-            emitInfo(`Controller ${c.setup.name} (${key}) ${why}; it is now getting data`);
+            const from = c.report?.localAddress ? ` from ${c.report.localAddress}` : '';
+            emitInfo(`Controller ${c.setup.name} (${key}) ${why}; it is now getting data${from}`);
 
             // Drop the old socket once nothing is sending on it any more.
             if (previous && previous !== c.sender) {
@@ -660,6 +718,12 @@ function sendControllerStateUpdate() {
         // controller that has a sender, since that is all this set reopens.
         if (c.setup.usable && connectivity === 'Up' && lastSeenConnectivity.get(address) === 'Down') {
             recoveredAddresses.add(address);
+        }
+        // Checked only while it answers, since a connect to a silent controller
+        // can land on the wrong interface again.
+        if (c.setup.usable && connectivity === 'Up') {
+            const shouldUse = senderOffInterface(c);
+            if (shouldUse) misroutedSenders.set(address, shouldUse);
         }
         lastSeenConnectivity.set(address, connectivity);
         cstatus.controllers?.push({
@@ -2917,6 +2981,7 @@ async function processQueue() {
         // overrides, the address to send from, and the part a controller plays,
         // which xLights cannot say.
         const { fpsOverrides, roles, forceLocalIPs } = await readControllerRecordOverrides(showFolder!);
+        curForceLocalIPs = forceLocalIPs;
         // Fall back to a disk read only when no parsed doc is available.
         const { controllers, models } = parsedControllerDoc
             ? controllersFromParsedXlights(parsedControllerDoc, roles)
@@ -2997,7 +3062,8 @@ async function processQueue() {
             emitInfo(
                 `Setup: ${cs.usable ? 'Usable' : 'Unusable'} ${cs.name} - ${cs.address} - ${cs?.proto} - ${cs?.nCh}@${cs?.startCh}; ${c.sender?.minFrameTime()} ms frame time`,
             );
-            emitInfo(`Status: ${r?.name}: ${r?.status}(${r?.error})${r?.notice ? ` ${r.notice}` : ''}`);
+            const from = r?.localAddress ? ` from ${r.localAddress}` : '';
+            emitInfo(`Status: ${r?.name}: ${r?.status}(${r?.error})${from}${r?.notice ? ` ${r.notice}` : ''}`);
             emitInfo('');
         }
         // Start with the channel ceiling implied by the configured DMX controllers.
