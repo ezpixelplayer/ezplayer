@@ -18,3 +18,12 @@ sequences.
   least one included tag are shown.
 
 Tag matching is case-insensitive.
+
+## Song card width
+
+**Minimum song card width** sets the size of song tiles on the Jukebox
+screen.  A smaller value shows more, smaller cards per row and a larger value
+shows fewer, bigger ones.
+
+This is a UI setting and is kept locally per client device.  If you change
+it in one place, the others are not affected.
