@@ -11,6 +11,9 @@ import {
     useJukeboxCardMinWidth,
 } from '../../../services/jukeboxCardWidth';
 
+/** This section's key on the Settings screen, for `?section=` deep links. */
+export const JUKEBOX_SETTINGS_SECTION_KEY = 'jukebox';
+
 export const JukeboxSettings: React.FC = () => {
     const dispatch = useDispatch<AppDispatch>();
     const settings = useSelector((s: RootState) => s.playbackSettings.settings);

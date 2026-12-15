@@ -15,6 +15,10 @@ import { Box } from '../box/Box';
 import { MusicNote, Lightbulb } from '@mui/icons-material';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import VolumeOffIcon from '@mui/icons-material/VolumeOff';
+import SettingsRounded from '@mui/icons-material/SettingsRounded';
+import { useNavigate } from 'react-router-dom';
+import { PLAYBACKSETTINGS } from '../../constants/routes';
+import { JUKEBOX_SETTINGS_SECTION_KEY } from '../playback-settings/sections/JukeboxSettings';
 import { PageHeader, isElectron } from '@ezplayer/shared-ui-components';
 import { useDispatch, useSelector } from 'react-redux';
 import { AppDispatch, RootState } from '../../store/Store';
@@ -598,12 +602,16 @@ export function JukeboxScreen({
     title,
     statusArea,
     allowStopControls = true,
+    showSettingsLink = true,
 }: {
     title: string;
     statusArea: React.ReactNode[];
     /** Allow End/Abort playback controls. False in kiosk so a public display can't stop the show. */
     allowStopControls?: boolean;
+    /** Show the gear that opens the jukebox settings. False in kiosk, which has no Settings screen. */
+    showSettingsLink?: boolean;
 }) {
+    const navigate = useNavigate();
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
     const dispatch = useDispatch<AppDispatch>();
@@ -808,6 +816,21 @@ export function JukeboxScreen({
                     heading={title}
                     children={[
                         ...statusArea,
+                        ...(showSettingsLink
+                            ? [
+                                  <Tooltip key="jukebox-settings" title="Jukebox settings">
+                                      <IconButton
+                                          size="small"
+                                          aria-label="Jukebox settings"
+                                          onClick={() =>
+                                              navigate(`${PLAYBACKSETTINGS}?section=${JUKEBOX_SETTINGS_SECTION_KEY}`)
+                                          }
+                                      >
+                                          <SettingsRounded />
+                                      </IconButton>
+                                  </Tooltip>,
+                              ]
+                            : []),
                         ...(!isElectron()
                             ? [
                                   <Tooltip key="audio-toggle" title={audioEnabled ? 'Mute audio' : 'Play audio'}>
