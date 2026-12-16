@@ -1191,6 +1191,7 @@ function sendEzvcUpdate() {
                 id: i.id,
                 title: s.work.title,
                 artist: s.work.artist,
+                vendor: s.sequence?.vendor || undefined,
                 // SongDetails.length is seconds; the wire wants ms.
                 durationMs: s.work.length * 1000,
             });

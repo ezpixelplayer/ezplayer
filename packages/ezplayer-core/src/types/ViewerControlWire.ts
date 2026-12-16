@@ -110,6 +110,8 @@ export interface VcPublicSong {
     id: string;
     title: string;
     artist?: string;
+    /** Mirrors `VcSong.vendor`. */
+    vendor?: string;
     artwork?: string;
     queued: boolean;
     queuePosition?: number;
