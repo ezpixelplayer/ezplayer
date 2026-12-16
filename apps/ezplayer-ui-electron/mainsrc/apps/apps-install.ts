@@ -2,13 +2,17 @@ import fs, { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { app } from 'electron';
-import type { AppInstallSource } from '@ezplayer/ezplayer-core';
+import type { AppCatalogEntry, AppInstallSource, AppManifest } from '@ezplayer/ezplayer-core';
 import { MANIFEST_FILE, parseManifest } from './apps-manifest.js';
 import { appsDir } from './apps-store.js';
-import { readTar } from './tar-extract.js';
+import { readTar, type TarEntry } from './tar-extract.js';
 
-/** The curated source: every app in the contrib repository. */
-export const CONTRIB_TARBALL = 'https://github.com/ezpixelplayer/ezplayer-contrib/archive/refs/heads/main.tar.gz';
+/** The curated source: every app in the contrib repository, from `main` unless another branch is named. */
+export function contribTarball(branch?: string): string {
+    const b = (branch ?? '').trim() || 'main';
+    if (!/^[\w.\-/]+$/.test(b) || b.includes('..')) throw new Error('branch: letters, digits, dots, dashes, slashes');
+    return `https://github.com/ezpixelplayer/ezplayer-contrib/archive/refs/heads/${b}.tar.gz`;
+}
 
 /** Written into each installed package so `update` knows where it came from. */
 export const SOURCE_FILE = '.ezapp-source.json';
@@ -22,6 +26,13 @@ export interface InstallResult {
     skipped: string[];
 }
 
+export interface InstallOptions {
+    /** Install only these app ids; the rest of the source is left alone. */
+    only?: string[];
+    /** Called before an app's directory is replaced, so its processes can be stopped first. */
+    beforeReplace?: (appId: string) => Promise<void>;
+}
+
 /** The example apps shipped with the player: beside the repo in development, in resources when packaged. */
 export function examplesDir(): string | undefined {
     const candidates = app.isPackaged
@@ -30,29 +41,81 @@ export function examplesDir(): string | undefined {
     return candidates.find((d) => fs.existsSync(path.join(d)));
 }
 
+/** The example folders that hold a manifest, each with its parsed manifest or its error. */
+async function exampleFolders(): Promise<{ dir: string; manifest?: AppManifest; error?: string }[]> {
+    const dir = examplesDir();
+    if (!dir) throw new Error('no example apps are bundled with this player');
+    const out: { dir: string; manifest?: AppManifest; error?: string }[] = [];
+    for (const d of (await fsp.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory())) {
+        const from = path.join(dir, d.name);
+        if (!fs.existsSync(path.join(from, MANIFEST_FILE))) continue;
+        try {
+            out.push({
+                dir: from,
+                manifest: parseManifest(JSON.parse(await fsp.readFile(path.join(from, MANIFEST_FILE), 'utf8'))),
+            });
+        } catch (err) {
+            out.push({ dir: from, error: (err as Error).message });
+        }
+    }
+    return out;
+}
+
 /** Install from a folder, a tarball or GitHub URL, the contrib repository or the bundled examples. */
-export async function installApps(showFolder: string, source: AppInstallSource): Promise<InstallResult> {
+export async function installApps(
+    showFolder: string,
+    source: AppInstallSource,
+    opts: InstallOptions = {},
+): Promise<InstallResult> {
+    const wanted = (id: string) => !opts.only || opts.only.includes(id);
     switch (source.kind) {
         case 'folder':
-            return { installed: [await installFolder(showFolder, source.path, source)], skipped: [] };
+            return { installed: [await installFolder(showFolder, source.path, source, opts)], skipped: [] };
         case 'url':
-            return installTarball(showFolder, await tarballUrlFor(source.url), source);
+            return installTarball(showFolder, await tarballUrlFor(source.url), source, opts);
         case 'contrib':
-            return installTarball(showFolder, CONTRIB_TARBALL, source);
+            return installTarball(showFolder, contribTarball(source.branch), source, opts);
         case 'examples': {
-            const dir = examplesDir();
-            if (!dir) throw new Error('no example apps are bundled with this player');
             const result: InstallResult = { installed: [], skipped: [] };
-            for (const d of (await fsp.readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory())) {
-                const from = path.join(dir, d.name);
-                if (!fs.existsSync(path.join(from, MANIFEST_FILE))) continue;
+            for (const e of await exampleFolders()) {
+                if (e.manifest && !wanted(e.manifest.id)) continue;
                 try {
-                    result.installed.push(await installFolder(showFolder, from, { kind: 'folder', path: from }));
+                    if (e.error) throw new Error(e.error);
+                    // Each example records its own folder, so Update fetches just that one again.
+                    result.installed.push(
+                        await installFolder(showFolder, e.dir, { kind: 'folder', path: e.dir }, opts),
+                    );
                 } catch (err) {
-                    result.skipped.push(`${d.name}: ${(err as Error).message}`);
+                    result.skipped.push(`${path.basename(e.dir)}: ${(err as Error).message}`);
                 }
             }
             return result;
+        }
+    }
+}
+
+/** What a source offers, without installing anything. */
+export async function readCatalog(source: AppInstallSource): Promise<AppCatalogEntry[]> {
+    const entry = (m: AppManifest): AppCatalogEntry => ({
+        id: m.id,
+        name: m.name,
+        version: m.version,
+        description: m.description,
+        icon: m.icon,
+        runtime: m.runtime,
+        source,
+    });
+    switch (source.kind) {
+        case 'folder': {
+            const m = parseManifest(JSON.parse(await fsp.readFile(path.join(source.path, MANIFEST_FILE), 'utf8')));
+            return [entry(m)];
+        }
+        case 'examples':
+            return (await exampleFolders()).flatMap((e) => (e.manifest ? [entry(e.manifest)] : []));
+        case 'url':
+        case 'contrib': {
+            const url = source.kind === 'url' ? await tarballUrlFor(source.url) : contribTarball(source.branch);
+            return (await downloadPackage(url)).manifests.flatMap((m) => (m.manifest ? [entry(m.manifest)] : []));
         }
     }
 }
@@ -89,11 +152,17 @@ async function recordSource(dest: string, source: AppInstallSource): Promise<voi
     await fsp.writeFile(path.join(dest, SOURCE_FILE), JSON.stringify({ source, installedAt: Date.now() }, null, 2));
 }
 
-async function installFolder(showFolder: string, src: string, source: AppInstallSource): Promise<string> {
+async function installFolder(
+    showFolder: string,
+    src: string,
+    source: AppInstallSource,
+    opts: InstallOptions,
+): Promise<string> {
     const from = path.resolve(src);
     const manifest = parseManifest(JSON.parse(await fsp.readFile(path.join(from, MANIFEST_FILE), 'utf8')));
     const dest = path.join(appsDir(showFolder), manifest.id);
     if (path.resolve(from) === path.resolve(dest)) return manifest.id; // already in place
+    await opts.beforeReplace?.(manifest.id);
     await replaceDir(dest, async (tmp) => {
         await fsp.cp(from, tmp, {
             recursive: true,
@@ -105,33 +174,58 @@ async function installFolder(showFolder: string, src: string, source: AppInstall
     return manifest.id;
 }
 
-async function installTarball(showFolder: string, url: string, source: AppInstallSource): Promise<InstallResult> {
+interface PackageManifest {
+    /** The directory in the archive, `.` at its top. */
+    root: string;
+    manifest?: AppManifest;
+    error?: string;
+}
+
+/** A downloaded archive: its entries and every top-most directory holding a manifest, one app each. */
+async function downloadPackage(url: string): Promise<{ entries: TarEntry[]; manifests: PackageManifest[] }> {
     const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) });
     if (!res.ok) throw new Error(`download failed: ${res.status} ${res.statusText}`);
     const gz = Buffer.from(await res.arrayBuffer());
     if (gz.length > MAX_DOWNLOAD) throw new Error('package is larger than 64 MB');
     const tar = gz[0] === 0x1f && gz[1] === 0x8b ? gunzipSync(gz, { maxOutputLength: MAX_EXTRACTED }) : gz;
 
-    // Collect entries, then find every directory holding a manifest. Each becomes one app.
     const entries = [...readTar(tar)];
-    const manifests = entries.filter((e) => e.type === 'file' && path.posix.basename(e.path) === MANIFEST_FILE);
-    if (manifests.length === 0) throw new Error(`no ${MANIFEST_FILE} in the package`);
+    const files = entries.filter((e) => e.type === 'file' && path.posix.basename(e.path) === MANIFEST_FILE);
+    if (files.length === 0) throw new Error(`no ${MANIFEST_FILE} in the package`);
+    const manifests: PackageManifest[] = [];
+    for (const m of files) {
+        const root = path.posix.dirname(m.path);
+        // Manifests nested inside another app's tree belong to that app's files, not to us.
+        if (files.some((o) => o !== m && `${root}/`.startsWith(`${path.posix.dirname(o.path)}/`))) continue;
+        try {
+            manifests.push({ root, manifest: parseManifest(JSON.parse(m.data.toString('utf8'))) });
+        } catch (err) {
+            manifests.push({ root, error: (err as Error).message });
+        }
+    }
+    return { entries, manifests };
+}
 
+async function installTarball(
+    showFolder: string,
+    url: string,
+    source: AppInstallSource,
+    opts: InstallOptions,
+): Promise<InstallResult> {
+    const { entries, manifests } = await downloadPackage(url);
     const installed: string[] = [];
     const skipped: string[] = [];
     for (const m of manifests) {
-        const root = path.posix.dirname(m.path);
-        let id: string;
-        try {
-            id = parseManifest(JSON.parse(m.data.toString('utf8'))).id;
-        } catch (err) {
-            skipped.push(`${root}: ${(err as Error).message}`);
+        const { root } = m;
+        if (!m.manifest) {
+            skipped.push(`${root}: ${m.error}`);
             continue;
         }
+        const id = m.manifest.id;
+        if (opts.only && !opts.only.includes(id)) continue;
         const prefix = root === '.' ? '' : `${root}/`;
-        // Manifests nested inside another app's tree belong to that app's files, not to us.
-        if (manifests.some((o) => o !== m && prefix.startsWith(`${path.posix.dirname(o.path)}/`))) continue;
         const dest = path.join(appsDir(showFolder), id);
+        await opts.beforeReplace?.(id);
         await replaceDir(dest, async (tmp) => {
             let total = 0;
             for (const e of entries) {

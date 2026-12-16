@@ -1,0 +1,14 @@
+{
+    "id": "tree-decorator",
+    "name": "Tree Decorator",
+    "version": "3",
+    "description": "Visitors hang and recolor ornaments on a tree from their phone and see it light up on your display",
+    "icon": "🎄",
+    "runtime": "node",
+    "start": ["tree-decorator.mjs"],
+    "page": "page/",
+    "config": "config/",
+    "inputs": [],
+    "platforms": ["win32", "darwin", "linux"],
+    "events": { "perMinute": 600, "perClientPerSecond": 10 }
+}

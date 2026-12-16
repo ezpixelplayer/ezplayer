@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { AppsState } from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS } from '@ezplayer/ezplayer-core';
 import { AppsApiDeps, AppsRuntime } from './apps-api';
 
 function runtime(mappings: AppsState['inputMappings']) {
-    const apps: AppsState = { apps: [], instances: [], defaultSchedule: [], inputMappings: mappings };
+    const apps: AppsState = {
+        apps: [],
+        instances: [],
+        defaultSchedule: [],
+        defaults: APP_DEFAULTS,
+        inputMappings: mappings,
+    };
     const deps: AppsApiDeps = {
         appsCommand: async () => apps,
         sawStatus: () => undefined,
@@ -13,7 +20,16 @@ function runtime(mappings: AppsState['inputMappings']) {
     return new AppsRuntime(deps);
 }
 
-const entry = { appId: 'g', appDir: '', dataDir: '', inputs: ['pose'], token: 't', running: true, title: 'Game' };
+const entry = {
+    appId: 'g',
+    appDir: '',
+    dataDir: '',
+    inputs: ['pose'],
+    token: 't',
+    running: true,
+    exposure: 'public' as const,
+    title: 'Game',
+};
 
 describe('recent show inputs', () => {
     it('remembers every post, mapped or not, newest first with a value preview', () => {
@@ -47,5 +63,27 @@ describe('recent show inputs', () => {
         expect(recent[49].name).toBe('b10');
         expect(recent[0].lastValue!.length).toBe(60);
         expect(recent[0].shape).toBe('text');
+    });
+});
+
+describe('visitor presence', () => {
+    it('tells the app who arrived and who left, without rate limits', () => {
+        const rt = runtime([]);
+        rt.setInstances({ game: entry });
+        const t0 = 1_000_000;
+        rt.touch('game', 'phone-a', 'lan', t0);
+        rt.touch('game', 'phone-a', 'lan', t0 + 3000);
+        rt.touch('game', 'phone-b', 'cloud', t0 + 4000);
+        expect(rt.clients('game').map((c) => c.client)).toEqual(['phone-a', 'phone-b']);
+        const events = rt.feed('game').after(0);
+        expect(events.map((e) => [e.source, e.client, (e.data as { state: string }).state])).toEqual([
+            ['player', 'phone-a', 'here'],
+            ['player', 'phone-b', 'here'],
+        ]);
+        rt.sweepPresenceAt(t0 + 23_500);
+        expect(rt.clients('game').map((c) => c.client)).toEqual(['phone-b']);
+        const gone = rt.feed('game').after(2);
+        expect(gone).toHaveLength(1);
+        expect(gone[0].data).toEqual({ type: 'ezp.presence', state: 'gone', source: 'lan' });
     });
 });

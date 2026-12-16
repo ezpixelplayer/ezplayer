@@ -5,6 +5,7 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import type {
+    AppCatalogEntry,
     AppInstanceRecord,
     AppInstanceStatus,
     AppsCommand,
@@ -13,14 +14,23 @@ import type {
     CloudPollScheduleEntry,
     InstalledApp,
 } from '@ezplayer/ezplayer-core';
-import { findMatchingScheduleEntry } from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS, findMatchingScheduleEntry } from '@ezplayer/ezplayer-core';
 import { logsDir } from '../applog.js';
 import { playWorkerAudio, playWorkerOverlay } from '../ipcezplayer.js';
 import { broadcastToWebSocket, getServerStatus, setAppsAuth, type AppsAuthEntry } from '../server-worker-manager.js';
-import { examplesDir, installApps, uninstallApp } from './apps-install.js';
+import { examplesDir, installApps, readCatalog, uninstallApp } from './apps-install.js';
 import { APP_NAME_RE, runsHere } from './apps-manifest.js';
 import { checkPython, findPythonCandidates, resetRuntimeCache } from './apps-runtime.js';
-import { appDataDir, loadAppsFile, saveAppsFile, scanInstalledApps, type AppsFile } from './apps-store.js';
+import {
+    appDataDir,
+    appLibPath,
+    cleanDefaults,
+    loadAppsFile,
+    saveAppsFile,
+    scanInstalledApps,
+    writeAppLib,
+    type AppsFile,
+} from './apps-store.js';
 import { sweepStale, writeRunning, type RunningFile } from './apps-stale.js';
 import { AppProcess } from './apps-supervisor.js';
 import { UsageLedger, usageFilePath, type RunningInstance } from './apps-usage.js';
@@ -32,7 +42,7 @@ const USAGE_SAVE_MS = 60_000;
 const SENDER_ACTIVE_MS = 15_000;
 
 let showFolder: string | undefined;
-let file: AppsFile = { instances: [], defaultSchedule: [], inputMappings: [] };
+let file: AppsFile = { instances: [], defaultSchedule: [], defaults: { ...APP_DEFAULTS }, inputMappings: [] };
 let installed: InstalledApp[] = [];
 const processes = new Map<string, AppProcess>();
 let lastError: string | undefined;
@@ -44,6 +54,13 @@ let usageTick: NodeJS.Timeout | undefined;
 let lastUsageSave = 0;
 /** When each instance last posted an input, from the server worker's counts. */
 const lastSentAt = new Map<string, number>();
+/**
+ * Temporary starts and stops, by instance name. Each remembers what the enabled flag and the
+ * schedule wanted when it was set; the moment they want something else, the override is over.
+ */
+const overrides = new Map<string, { mode: 'start' | 'stop'; intentWas: boolean }>();
+/** What `catalog` listed; the examples are read once, the rest on request. */
+let catalog: AppCatalogEntry[] = [];
 
 /** "Front Tree" becomes `front-tree`: the URL-safe instance name for a title people typed. */
 export function slugifyName(title: string): string {
@@ -65,16 +82,34 @@ function available(rec: AppInstanceRecord, now = new Date()): boolean {
     return schedule.length === 0 || findMatchingScheduleEntry(schedule, now) !== null;
 }
 
+/** What the owner's settings want right now, before any temporary start or stop. */
+function intended(rec: AppInstanceRecord): boolean {
+    return rec.enabled && available(rec);
+}
+
+/** Whether the instance should be running now: the intent, unless a temporary start or stop stands. */
+function wanted(rec: AppInstanceRecord): boolean {
+    const o = overrides.get(rec.name);
+    const intent = intended(rec);
+    // The schedule or the switch moved on; the override ends with that transition.
+    if (o && o.intentWas !== intent) {
+        overrides.delete(rec.name);
+        return intent;
+    }
+    return o ? o.mode === 'start' : intent;
+}
+
 function statusOf(rec: AppInstanceRecord): AppInstanceStatus {
     const p = processes.get(rec.name);
     const app = appById(rec.appId);
-    let state = p?.view.state ?? 'stopped';
+    const avail = available(rec);
+    let state = p?.view.state ?? (!rec.enabled ? 'disabled' : !avail ? 'unavailable' : 'stopped');
     if (!app?.manifest) state = 'missing';
-    else if (!rec.enabled) state = 'disabled';
-    else if (!p && !available(rec)) state = 'unavailable';
     return {
         ...rec,
         state,
+        available: avail,
+        override: overrides.get(rec.name)?.mode,
         pid: p?.view.pid,
         restarts: p?.view.restarts ?? 0,
         report: p?.view.report ?? { logTail: [] },
@@ -86,17 +121,36 @@ export function getAppsState(): AppsState {
         apps: installed,
         instances: file.instances.map(statusOf),
         defaultSchedule: file.defaultSchedule,
+        defaults: file.defaults,
         pythonPath: file.pythonPath,
         pythonCandidates,
         inputMappings: file.inputMappings,
         usage: usage.records,
         lastError,
         hasExamples: examplesDir() !== undefined,
+        catalog,
     };
 }
 
-/** Stop an app's instances, run `work` (an install), then start them again. */
-async function withInstancesStopped(appId: string, work: () => Promise<void>): Promise<void> {
+/** Stop, forget and (unless kept) delete the data of the named instances. */
+async function removeInstances(names: string[], keepData: boolean): Promise<void> {
+    const gone = new Set(names);
+    for (const name of gone) {
+        await processes.get(name)?.stop();
+        processes.delete(name);
+        overrides.delete(name);
+    }
+    file.instances = file.instances.filter((i) => !gone.has(i.name));
+    file.inputMappings = file.inputMappings.filter((m) => !gone.has(m.instance));
+    await save();
+    if (!keepData) {
+        for (const name of gone) await fsp.rm(appDataDir(showFolder!, name), { recursive: true, force: true });
+    }
+    publish();
+}
+
+/** Stop every process of an app, so its package can be replaced underneath nothing. */
+async function stopInstancesOf(appId: string): Promise<void> {
     for (const rec of file.instances) {
         const p = processes.get(rec.name);
         if (rec.appId !== appId || !p) continue;
@@ -104,6 +158,10 @@ async function withInstancesStopped(appId: string, work: () => Promise<void>): P
         processes.delete(rec.name);
     }
     publish();
+}
+
+/** Run an install, then pick up whatever it left and start what should run. */
+async function thenReconcile(work: () => Promise<void>): Promise<void> {
     try {
         await work();
     } finally {
@@ -149,6 +207,7 @@ export function publishNow(): void {
             token: p?.view.token,
             port: p?.view.port,
             running: p?.view.state === 'running' || p?.view.state === 'starting',
+            exposure: rec.exposure ?? 'public',
             title: rec.title ?? app.manifest.name,
             icon: app.manifest.icon,
             description: rec.description ?? app.manifest.description,
@@ -172,6 +231,8 @@ function spawnFor(rec: AppInstanceRecord): AppProcess | undefined {
             dataDir: appDataDir(showFolder, rec.name),
             showFolder,
             apiPort,
+            libFile: appLibPath(showFolder),
+            defaults: file.defaults,
             pythonPath: file.pythonPath,
             logFile: path.join(logsDir(), 'apps', `${rec.name}.log`),
         },
@@ -181,11 +242,11 @@ function spawnFor(rec: AppInstanceRecord): AppProcess | undefined {
     return proc;
 }
 
-/** Start what should run and stop what should not, per enabled flags and schedules. */
+/** Start what should run and stop what should not, per enabled flags, schedules and temporary overrides. */
 async function reconcile(): Promise<void> {
     for (const rec of file.instances) {
         const app = appById(rec.appId);
-        const want = !!app?.manifest && runsHere(app.manifest) && rec.enabled && available(rec);
+        const want = !!app?.manifest && runsHere(app.manifest) && wanted(rec);
         const have = processes.get(rec.name);
         if (want && !have) {
             const p = spawnFor(rec);
@@ -202,6 +263,7 @@ async function reconcile(): Promise<void> {
             processes.delete(name);
         }
     }
+    for (const name of overrides.keys()) if (!file.instances.some((r) => r.name === name)) overrides.delete(name);
     publish();
 }
 
@@ -242,7 +304,10 @@ export async function appsLoadShow(folder: string): Promise<void> {
     await appsStopAll();
     showFolder = folder;
     lastError = undefined;
+    overrides.clear();
+    if (catalog.length === 0) catalog = await readCatalog({ kind: 'examples' }).catch(() => []);
     await sweepStale(folder);
+    await writeAppLib(folder).catch((err) => console.error('[apps] could not write the app library:', err));
     file = await loadAppsFile(folder);
     usage = await UsageLedger.load(usageFilePath(folder));
     lastUsageSave = Date.now();
@@ -310,25 +375,29 @@ async function run(cmd: AppsCommand): Promise<void> {
             await reconcile();
             return;
         case 'install': {
-            const r = await installApps(folder, cmd.source);
-            installed = await scanInstalledApps(folder);
-            for (const name of processes.keys()) {
-                // A reinstalled app gets its new code by restarting.
-                const rec = file.instances.find((i) => i.name === name);
-                if (rec && r.installed.includes(rec.appId)) await processes.get(name)?.restart();
-            }
-            await reconcile();
+            // A package is replaced while its processes are down, so none runs half-old code.
+            let r: { skipped: string[] } = { skipped: [] };
+            await thenReconcile(async () => {
+                r = await installApps(folder, cmd.source, { only: cmd.only, beforeReplace: stopInstancesOf });
+            });
             if (r.skipped.length) throw new Error(`skipped: ${r.skipped.join('; ')}`);
+            return;
+        }
+        case 'catalog': {
+            const found = await readCatalog(cmd.source);
+            // One list for every source asked about; a source's new answer replaces its old one.
+            const same = (a: AppCatalogEntry['source']) => JSON.stringify(a) === JSON.stringify(cmd.source);
+            catalog = [...catalog.filter((c) => !same(c.source)), ...found];
+            publish();
             return;
         }
         case 'update': {
             const app = appById(cmd.appId);
             if (!app) throw new Error(`${cmd.appId} is not installed`);
             if (!app.source) throw new Error(`${cmd.appId} was not installed from a source the player can fetch again`);
-            // A fetched package is replaced while its processes are down, so none runs half-old code.
             let r: { skipped: string[] } = { skipped: [] };
-            await withInstancesStopped(cmd.appId, async () => {
-                r = await installApps(folder, app.source!);
+            await thenReconcile(async () => {
+                r = await installApps(folder, app.source!, { only: [cmd.appId], beforeReplace: stopInstancesOf });
             });
             if (r.skipped.length) throw new Error(`skipped: ${r.skipped.join('; ')}`);
             return;
@@ -338,12 +407,16 @@ async function run(cmd: AppsCommand): Promise<void> {
             publish();
             return;
         case 'uninstall':
-            for (const rec of file.instances) {
-                if (rec.appId !== cmd.appId) continue;
-                await processes.get(rec.name)?.stop();
-                processes.delete(rec.name);
-            }
+            await stopInstancesOf(cmd.appId);
             await uninstallApp(folder, cmd.appId);
+            installed = await scanInstalledApps(folder);
+            publish();
+            return;
+        case 'uninstallAll':
+            for (const app of installed) {
+                await stopInstancesOf(app.id);
+                await uninstallApp(folder, app.id);
+            }
             installed = await scanInstalledApps(folder);
             publish();
             return;
@@ -358,21 +431,24 @@ async function run(cmd: AppsCommand): Promise<void> {
             publish();
             return;
         }
-        case 'removeInstance': {
-            await processes.get(cmd.name)?.stop();
-            processes.delete(cmd.name);
-            file.instances = file.instances.filter((i) => i.name !== cmd.name);
-            file.inputMappings = file.inputMappings.filter((m) => m.instance !== cmd.name);
-            await save();
-            if (!cmd.keepData) await fsp.rm(appDataDir(folder, cmd.name), { recursive: true, force: true });
-            publish();
+        case 'removeInstance':
+            await removeInstances([cmd.name], cmd.keepData === true);
             return;
-        }
+        case 'removeAllInstances':
+            await removeInstances(
+                file.instances.map((i) => i.name),
+                cmd.keepData === true,
+            );
+            return;
         case 'setInstance': {
             const rec = file.instances.find((i) => i.name === cmd.name);
             if (!rec) throw new Error(`no instance named ${cmd.name}`);
-            const { enabled, schedule, title, description, eventsPerMinute } = cmd.patch;
+            const { enabled, exposure, schedule, title, description, eventsPerMinute } = cmd.patch;
             if (enabled !== undefined) rec.enabled = !!enabled;
+            if (exposure !== undefined) {
+                if (!['public', 'unlisted', 'local'].includes(exposure)) throw new Error(`exposure: ${exposure}`);
+                rec.exposure = exposure === 'public' ? undefined : exposure;
+            }
             if (schedule !== undefined) rec.schedule = schedule ?? undefined;
             if (title !== undefined) rec.title = title.trim() ? title.trim().slice(0, 80) : undefined;
             if (description !== undefined) {
@@ -385,30 +461,28 @@ async function run(cmd: AppsCommand): Promise<void> {
             await reconcile();
             return;
         }
-        case 'start': {
-            const rec = file.instances.find((i) => i.name === cmd.name);
-            if (!rec) throw new Error(`no instance named ${cmd.name}`);
-            if (!rec.enabled) {
-                rec.enabled = true;
-                await save();
-            }
-            const p = processes.get(cmd.name) ?? spawnFor(rec);
-            if (p) await p.restart();
-            publish();
-            return;
-        }
+        case 'start':
         case 'stop': {
             const rec = file.instances.find((i) => i.name === cmd.name);
             if (!rec) throw new Error(`no instance named ${cmd.name}`);
-            rec.enabled = false;
-            await save();
-            await processes.get(cmd.name)?.stop();
-            processes.delete(cmd.name);
-            publish();
+            // Only a wish against the settings is an override; one that agrees with them just ends the old one.
+            const intent = intended(rec);
+            const mode = cmd.op;
+            if ((mode === 'start') === intent) overrides.delete(rec.name);
+            else overrides.set(rec.name, { mode, intentWas: intent });
+            // A process that gave up (failed) is still listed; Start means try it again.
+            const p = processes.get(rec.name);
+            if (mode === 'start' && p) await p.restart();
+            await reconcile();
             return;
         }
         case 'restart':
             await processes.get(cmd.name)?.restart();
+            publish();
+            return;
+        case 'setDefaults':
+            file.defaults = cleanDefaults(cmd.defaults, file.defaults);
+            await save();
             publish();
             return;
         case 'setDefaultSchedule':

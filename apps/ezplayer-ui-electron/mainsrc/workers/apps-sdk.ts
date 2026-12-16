@@ -64,7 +64,8 @@ export const APPS_SDK_JS = String.raw`(function () {
       },
       status: function () {
         return app.ready.then(function () {
-          return fetch(app._appBase + '/status', { cache: 'no-store' });
+          // The client id on the poll is the page's heartbeat: the player tells the app who is still there.
+          return fetch(app._appBase + '/status?client=' + encodeURIComponent(app.clientId), { cache: 'no-store' });
         }).then(function (r) { return r.ok ? r.json() : null; });
       },
       onStatus: function (cb) {
@@ -135,7 +136,7 @@ export const APPS_SDK_JS = String.raw`(function () {
       if (ws || closed || !ctx) return;
       var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
       try {
-        ws = new WebSocket(proto + location.host + app._appBase + '/live');
+        ws = new WebSocket(proto + location.host + app._appBase + '/live?client=' + encodeURIComponent(app.clientId));
       } catch (e) { ws = null; poll(); return; }
       ws.onmessage = function (ev) {
         try { var msg = JSON.parse(ev.data); if (msg.type === 'status') deliver(msg); } catch (e) {}

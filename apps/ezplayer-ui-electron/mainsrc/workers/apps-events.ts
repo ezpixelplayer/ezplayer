@@ -72,6 +72,11 @@ export class AppEventFeed {
         }
         if (!cb.take(now)) return { refused: 'too many events from this sender' };
         if (!this.instanceBucket.take(now)) return { refused: 'this app is receiving too many events' };
+        return this.system(client, data, now, source);
+    }
+
+    /** Append an event from the player itself (presence and the like): no sender limits apply. */
+    system(client: string, data: unknown, now = Date.now(), source = 'player'): AppEvent {
         const ev: AppEvent = { id: this.nextId++, ts: now, source, client, data };
         this.ring.push(ev);
         if (this.ring.length > RING_SIZE) this.ring.shift();

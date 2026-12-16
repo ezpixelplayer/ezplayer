@@ -1657,66 +1657,30 @@ const clockOffset = serverNow - (t0 + rtt / 2);
 
 ---
 
-### GET /api/ezp/audio
+### Audio analysis (`/api/ezp/audio/analysis`)
 
-Get binary audio chunk data for web client audio streaming. Returns all audio chunks published since a given sequence number. Used by the web UI to stream audio from the player in sync with the live pixel data.
+The show's audio reduced to a few numbers an app can follow, without decoding anything. One frame
+per block of 2048 samples (about 43 ms at 48 kHz), stamped with the player-clock time it is about,
+and sent as far ahead as the audio pipeline runs (roughly 800 ms before it plays), so a client keeps
+a short queue and uses the frame nearest "now" when it draws.
 
-**Request:**
+`WS /api/ezp/audio/analysis` — text frames, JSON. The first is `{ "type": "hello", "serverNow": ms }`
+(the player clock; `GET /api/ezp/time` gives it as `now` too), then:
 
-- Method: GET
-- Query Parameters:
-    - `afterSeq` (number, optional) - Return chunks after this sequence number. Defaults to 0. Use the `latestSeq` from the previous response.
-
-**Response:**
-
-- Status: 200 OK - Binary audio data (`application/octet-stream`)
-- Status: 204 No Content - No audio buffer available or no new chunks since `afterSeq`
-
-**Response Binary Format:**
-
-The response is a binary `application/octet-stream` with the following layout:
-
-**Header (8 bytes):**
-
-| Offset | Size    | Type      | Description                                     |
-| ------ | ------- | --------- | ----------------------------------------------- |
-| 0      | 4 bytes | uint32 LE | Chunk count                                     |
-| 4      | 4 bytes | uint32 LE | Latest sequence number (use as next `afterSeq`) |
-
-**Per-chunk (repeated `chunkCount` times):**
-
-| Offset | Size            | Type       | Description                                                                |
-| ------ | --------------- | ---------- | -------------------------------------------------------------------------- |
-| 0      | 8 bytes         | float64 LE | `playAtRealTime` - server wall-clock time (ms) when chunk should play      |
-| 8      | 4 bytes         | uint32 LE  | `incarnation` - increments on song/segment boundaries                      |
-| 12     | 4 bytes         | uint32 LE  | `sampleRate` - e.g. 48000                                                  |
-| 16     | 4 bytes         | uint32 LE  | `channels` - number of audio channels                                      |
-| 20     | 4 bytes         | uint32 LE  | `sampleCount` - total number of Float32 samples (all channels interleaved) |
-| 24     | sampleCount × 4 | Float32 LE | Interleaved audio sample data                                              |
-
-**Response Headers:**
-
-- `Cache-Control: no-store`
-- `Content-Type: application/octet-stream`
-- `Access-Control-Allow-Origin: *`
-
-**Notes:**
-
-- `playAtRealTime` is a server-side `Date.now()` timestamp. Remote clients should use the `/api/ezp/time` endpoint to estimate clock offset and adjust accordingly.
-- `incarnation` changes when a new song or audio segment begins. Clients should reset their audio scheduling state when incarnation changes.
-- Audio samples are interleaved: for stereo, the pattern is `[L0, R0, L1, R1, ...]`. Clients must deinterleave into per-channel buffers for Web Audio API playback.
-- The ring buffer holds approximately 5 seconds of audio. If a client falls behind, the oldest chunks are silently lost. The response will include chunks starting from the oldest still available.
-- Polling at ~50ms intervals is recommended for smooth playback.
-
-**Example (curl):**
-
-```bash
-# First request - get all available chunks
-curl http://localhost:3000/api/ezp/audio?afterSeq=0 --output audio.bin
-
-# Subsequent requests - only get new chunks
-curl http://localhost:3000/api/ezp/audio?afterSeq=42 --output audio.bin
+```json
+{ "type": "analysis", "playAt": 1700000000800, "level": 0.31, "peak": 0.62, "bands": [0.9, 0.7, 0.4, 0.3, 0.5, 0.2, 0.1, 0.05], "onset": true }
 ```
+
+| Field   | Meaning                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------- |
+| `level` | RMS of the block, 0..1                                                                            |
+| `peak`  | Largest sample of the block, 0..1                                                                 |
+| `bands` | Eight bands, low to high, log-spaced from 40 Hz to 16 kHz, each 0..1 against a slowly decaying peak of its own, so a quiet song still fills the scale |
+| `onset` | A jump in low-end energy, at most one per 150 ms: a flash on the beat, not a tempo                |
+
+`GET /api/ezp/audio/analysis` — the last second of frames for a poller: `{ "serverNow", "frames": [...] }`.
+Polling keeps the analyzer running ten seconds past the last call. The analysis runs only while
+someone listens. Frames are silence (zeros) while nothing plays.
 
 ---
 
@@ -2368,6 +2332,34 @@ this environment:
 | `EZP_APP_DATA_DIR` | `<show>/apps-data/<instance>`; the data API is the portable way to use it   |
 | `EZP_APP_PORT`     | A free port to bind, for an app that serves its own page                    |
 | `EZP_SHOW_FOLDER`  | The show folder                                                             |
+| `EZP_FPS`          | The owner's frame rate for apps (Options → Defaults for apps); 20 or 40 line up with most sequences |
+| `EZP_IDLE_MINUTES` | Minutes without visitor activity before an app should give the display back; 0 means never |
+| `EZP_APP_LIB`      | Path of the app library the player wrote (below); import it instead of copying the glue   |
+
+`GET /api/ezp/apps/defaults` — anyone. `{ "fps", "idleMinutes" }`, the live values of the same two,
+for a process that wants to follow a change without a restart and for a settings page that shows them.
+
+#### The app library
+
+A plain ES module for Node apps, written to `<show>/apps/_lib/app.mjs` on every show load (so it is
+always the running player's version) and named in `EZP_APP_LIB`; the same text is at
+`GET /apps/_app.mjs`. Load it with `await import(pathToFileURL(process.env.EZP_APP_LIB).href)`.
+Named exports:
+
+| Export                                   | What it does                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `base`, `instance`, `appId`, `dataDir`, `showFolder`, `auth`, `url(path)` | The environment, the token header, and a route of this instance                                  |
+| `stopping`, `isStopping()`, `onStop(cb)` | An AbortSignal (and callbacks) for the player asking the process to stop                         |
+| `defaults`, `refreshDefaults()`          | `{ fps, idleMinutes }` from the environment, re-read from `/api/ezp/apps/defaults` on demand     |
+| `settings(clean, { key, everyMs })`      | The private `settings` document, cleaned by `clean(raw)`, re-read every few seconds (defaults too): `value`, `error`, `refresh()`, `start()`, `stop()`, `onChange(cb)` |
+| `docs.get/put/remove(scope, key[, value])` | The documents API                                                                              |
+| `publishStatus(state, { heartbeatMs, minIntervalMs })` | Status out, sent when it changed (at most ten times a second by default; the newest change inside the gap goes out when the gap ends) or every two seconds |
+| `events(handler, { sinceStart })`        | The long poll; returns a stop function. Events from before this process started are skipped unless `sinceStart: false`. Presence events reach the handler too, so filter on `data.type` |
+| `presence`                               | `clients` (a Map by client id), `onJoin(cb)`, `onLeave(cb)`, `load()`; kept from the player's `ezp.presence` events |
+| `targets(query)`, `target(name)`         | Overlay targets; one by its lease name, with its shape                                           |
+| `lease({ target, format, name, mode, blend, ttlMs, width, height, channels, min })` | Opens a lease (`buffer` by default, so any model works): `payload`, `width`, `height`, `nodeCount`, `send()`, `close()`, `lost`; a refused lease throws a message naming who holds the model. Open leases are closed when the process is asked to stop |
+| `audio()`                                | The analysis feed: `start()`, `stop()`, `state` (off, connecting, active, unavailable), `hearing` (frames are coming, so something plays), `latest`, `frameFor(now)` for the frame playing right now (`neutral: true` when nothing is) |
+| `loop(step, { idleMs })`                 | Runs `step(now)` until stopped, at `defaults.fps` while `step` returns true and every `idleMs` otherwise |
 
 stdout and stderr go to `apps/<instance>.log` in the player's logs directory (rotating, and in the
 support bundle). The process is restarted with backoff after it exits (1, 5, 15, 60 s), then left
@@ -2390,8 +2382,19 @@ three seconds' worth, never under 30), 503 when the instance is not running.
 { "events": [{ "id": 12, "ts": 1700000000000, "source": "cloud", "client": "k3j2…", "data": { "type": "left" } }] }
 ```
 
-`source` is `cloud` (through the show's cloud page), `lan`, `card`, or `input:<source>` for a show
-input. The last 1000 events of the current run are kept; a new process starts with an empty feed.
+`source` is `cloud` (through the show's cloud page), `lan`, `card`, `input:<source>` for a show
+input, or `player` for events the player adds itself. The last 1000 events of the current run are
+kept; a new process starts with an empty feed.
+
+**Presence.** The SDK names its client on every status poll and on the live socket, so the player
+knows which pages are still open. A page first heard from gets an event `{ "type": "ezp.presence",
+"state": "here", "source": "lan" | "cloud" }` with source `player` and the page's client id; one not
+heard from for 20 seconds gets `"state": "gone"`. These events skip the rate limits. An app that
+hands out turns, locks a visitor in, or ends a game when the phone leaves needs nothing of its own.
+
+`GET /api/ezp/apps/:instance/clients` — the process, with the token. The pages heard from within the
+away time: `{ "clients": [{ "client", "source", "firstSeen", "lastSeen" }] }`, for a process that
+just started and wants to know who is there.
 
 #### Status out
 
@@ -2399,7 +2402,7 @@ input. The last 1000 events of the current run are kept; a new process starts wi
 numbers it and pushes it to every subscriber.
 
 `GET /api/ezp/apps/:instance/status` — anyone. `{ "seq": n, "at": ms, "state": <the JSON> }`, `seq` 0
-before the first.
+before the first. `?client=<id>` marks the caller present (see Presence above); the SDK always sends it.
 
 `WS /api/ezp/apps/:instance/live` — anyone. Push only: `{ "type": "status", "seq", "at", "state" }` on
 connect (when there is one) and after every change. Inbound frames are ignored.
@@ -2422,8 +2425,21 @@ offered to visitors.
   cloud). The SDK asks `_context.json` beside itself whether the page is on the LAN
   (`{mode:'lan', instance}`, answered by the player) or on the show's cloud page
   (`{mode:'cloud', slug, instance}`, answered by the cloud), and picks the endpoints.
+- `_picker.js`, next to every page like the SDK and loaded after it. `EZApp.modelPicker(container,
+  options)` fills the element with a search box over the models that can take an overlay, from
+  `/api/ezp/overlays/targets`, so settings pages share one picker instead of each carrying a
+  `<select>`. With `submodels: true` a model that has any gets a twisty, and its submodels are
+  fetched when it is opened; a layout can hold thousands, so the list never draws more than sixty
+  rows and says how many more the search box would reveal. Options: `value`, `placeholder`, `allowNone`,
+  `noneLabel`, `submodels`, `min: { width, height, nodes }`, `filter(target)`, `onChange(value, target)`.
+  The value is the lease target name (`Model` or `Model/Submodel`; `''` for none). The handle has
+  `value`, `target` (the chosen row, once loaded), `ready`, `refresh()` and `destroy()`. It needs
+  `apiBase`, so it says so instead of a list through the cloud.
 - `/apps/:instance/…` — the visitors' page. 503 with a short HTML page while the instance is not
-  running.
+  running; 403 with one through the cloud when the owner keeps the instance local only, as are all of
+  its `/api/ezp/apps/:instance/…` routes.
+- `/api/ezp/apps/public` — the running instances the show page may list: `public` ones only, with
+  `instance`, `name`, `icon`, `description` and `page`.
 - `/apps/:instance/config/…` — the owner's settings page.
 
 A `{"proxy": true}` page is forwarded to the instance's port with the original method, path and body
@@ -2439,18 +2455,30 @@ event with source `input:<source>`. Answers `{ "ok": true, "delivered": n }`.
 #### Owner
 
 `GET /api/ezp/apps` returns the apps state: installed packages, instances with state, startup report
-and log tail, default schedule, Python path, input mappings, `recentInputs` and `usage`.
+and log tail, default schedule, `defaults` (`fps`, `idleMinutes`), Python path, input mappings,
+`recentInputs`, `usage` and `catalog`.
+An instance carries the owner's settings (`enabled`, `exposure` of `public`, `unlisted` or `local`,
+`schedule`, `title`, `description`, `eventsPerMinute`), its process `state`, whether the schedule
+allows it now (`available`), and `override` (`start` or `stop`) while a temporary start or stop stands.
 `recentInputs` lists the last fifty senders heard at `/api/ezp/inputs`, newest first, each with its
 post count, last time, how many instances the last post reached, a short rendering of the last value
 its `shape` (`none`, `boolean`, `number`, `text` or `object`) and its `sender` (`instance` and `title`
 when an app posted with its token, otherwise the `address`). `usage` is by instance name: `runs`,
 `runMs`, `activeMs` while it held an overlay or audio lease or was posting inputs, `requests` from
 visitors and the `events` among them, `sent` inputs it posted, `firstRunAt`, `lastRunAt`,
-`lastActiveAt`; counted by the player, kept in `.ezplayer/apps-usage.json`. `POST /api/ezp/apps/command` takes one
-of: `rescan`, `install` (`source`: `{kind:"folder",path}`, `{kind:"url",url}` or `{kind:"contrib"}`),
-`uninstall`, `createInstance`, `removeInstance`, `setInstance` (patch `enabled`, `schedule`, `title`,
-`eventsPerMinute`), `start`, `stop`, `restart`, `setDefaultSchedule`, `setPythonPath`,
-`setInputMappings`, `resetUsage`. The same state is in the WebSocket snapshot under `apps`, and the latest status of
+`lastActiveAt`; counted by the player, kept in `.ezplayer/apps-usage.json`. `catalog` lists the apps
+the sources asked about so far would install (`id`, `name`, `version`, `description`, `icon`,
+`runtime`, `source`); the bundled examples are always there. `POST /api/ezp/apps/command` takes one
+of: `rescan`, `install` (`source`: `{kind:"folder",path}`, `{kind:"url",url}`,
+`{kind:"contrib",branch?}` or `{kind:"examples"}`, with `only: [ids]` to take just some of what the
+source holds; running instances of a replaced app are stopped first), `catalog` (`source`; the answer
+lands in the state), `update`, `uninstall`, `uninstallAll`, `createInstance`, `removeInstance` and
+`removeAllInstances` (both take `keepData`), `setDefaults` (`defaults`: a partial `{fps, idleMinutes}`), `setInstance` (patch
+`enabled`, `exposure`, `schedule`, `title`, `description`, `eventsPerMinute`), `start` and `stop`
+(temporary, against `enabled` and the schedule: the override lasts until the player restarts or the
+schedule next changes what the instance should do; a start or stop that agrees with the settings only
+ends an earlier override), `restart`, `setDefaultSchedule`, `setPythonPath`, `setInputMappings`,
+`resetUsage`. The same state is in the WebSocket snapshot under `apps`, and the latest status of
 every instance under `appStatuses`.
 
 ---

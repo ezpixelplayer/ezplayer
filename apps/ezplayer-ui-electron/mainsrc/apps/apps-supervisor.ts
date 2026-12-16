@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import type { AppInstanceState, AppManifest, AppStartupReport } from '@ezplayer/ezplayer-core';
+import type { AppDefaults, AppInstanceState, AppManifest, AppStartupReport } from '@ezplayer/ezplayer-core';
 import { AsyncBatchLogger } from '../workers/logger.js';
 import { resolveRuntime } from './apps-runtime.js';
 
@@ -20,6 +20,10 @@ export interface SpawnSpec {
     showFolder: string;
     /** The player's web API port. */
     apiPort: number;
+    /** Handed to the process as EZP_FPS and EZP_IDLE_MINUTES; the live values are at /api/ezp/apps/defaults. */
+    defaults: AppDefaults;
+    /** The app library the player wrote, as EZP_APP_LIB. */
+    libFile: string;
     pythonPath?: string;
     logFile: string;
 }
@@ -117,6 +121,9 @@ export class AppProcess {
             EZP_APP_DATA_DIR: this.spec.dataDir,
             EZP_APP_PORT: String(port),
             EZP_SHOW_FOLDER: this.spec.showFolder,
+            EZP_FPS: String(this.spec.defaults.fps),
+            EZP_IDLE_MINUTES: String(this.spec.defaults.idleMinutes),
+            EZP_APP_LIB: this.spec.libFile,
         };
         const args = [...resolved.runtime.argsPrefix, ...resolved.args];
         this.note(`[player] starting ${resolved.runtime.label} ${args.join(' ')}`);

@@ -92,6 +92,17 @@ const sidebars = {
                 'settings/show-folder',
                 'settings/ui',
                 'settings/audio',
+                {
+                    type: 'category',
+                    label: 'Apps',
+                    link: { type: 'doc', id: 'settings/apps/overview' },
+                    items: [
+                        'settings/apps/instances',
+                        'settings/apps/install',
+                        'settings/apps/activity',
+                        'settings/apps/options',
+                    ],
+                },
                 'settings/player',
                 'settings/content-sync',
                 'settings/diagnostics',

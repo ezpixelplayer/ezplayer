@@ -20,6 +20,7 @@ import type { AudioCommand, AudioResult } from './audiotypes';
 import { type ViewObject, type LayoutSettings, type MhFixtureInfo } from './playbacktypes';
 import type {
     AudioChunk,
+    AppExposure,
     AppPageSource,
     AppsCommand,
     AppTraffic,
@@ -148,6 +149,8 @@ export interface AppsAuthEntry {
     /** The port the process was told to bind, when it serves its own page. */
     port?: number;
     running: boolean;
+    /** `local` is refused through the cloud; `unlisted` and `local` are left off the public list. */
+    exposure: AppExposure;
     title: string;
     icon?: string;
     description?: string;

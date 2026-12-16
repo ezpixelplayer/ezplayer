@@ -11,6 +11,7 @@ import type Koa from 'koa';
 import getRawBody from 'raw-body';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type {
+    AppClientPresence,
     AppInputMapping,
     AppInputSender,
     AppRecentInput,
@@ -20,7 +21,7 @@ import type {
     AppTraffic,
     FullPlayerState,
 } from '@ezplayer/ezplayer-core';
-import { inputShapeOf } from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS, inputShapeOf } from '@ezplayer/ezplayer-core';
 import { AppEventFeed } from './apps-events.js';
 import {
     DATA_KEY_RE,
@@ -33,6 +34,8 @@ import {
     usedBytes,
     writeDoc,
 } from './apps-data.js';
+import { APPS_LIB_MJS } from '../apps/apps-lib.js';
+import { APPS_PICKER_JS } from './apps-picker.js';
 import { APPS_SDK_JS } from './apps-sdk.js';
 import type { AppsAuthEntry } from './serverworkertypes.js';
 
@@ -44,6 +47,9 @@ const PAGE_PROXY_TIMEOUT_MS = 30_000;
 const INSTANCE_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RECENT_INPUTS_MAX = 50;
 const RECENT_VALUE_MAX = 60;
+/** A page polls its status every 2 to 5 s; this long without a word and the visitor has left. */
+const PRESENCE_AWAY_MS = 20_000;
+const PRESENCE_SWEEP_MS = 5_000;
 
 export interface AppsApiDeps {
     appsCommand(cmd: AppsCommand): Promise<AppsState>;
@@ -61,10 +67,52 @@ export class AppsRuntime {
     private readonly statuses: AppStatuses = {};
     private readonly live = new Map<string, Set<WebSocket>>();
     private readonly recent = new Map<string, AppRecentInput>();
+    /** Visitor pages heard from lately, per instance; the app learns of arrivals and departures as events. */
+    private readonly presence = new Map<string, Map<string, AppClientPresence>>();
+    private readonly sweeper: NodeJS.Timeout;
     /** Visitor requests since the last `takeTraffic`; main adds them to the usage ledger. */
     private traffic: Record<string, AppTraffic> = {};
 
-    constructor(private readonly deps: AppsApiDeps) {}
+    constructor(private readonly deps: AppsApiDeps) {
+        this.sweeper = setInterval(() => this.sweepPresenceAt(Date.now()), PRESENCE_SWEEP_MS);
+        this.sweeper.unref?.();
+    }
+
+    /** A visitor page spoke (a status poll, a socket, an event): note it, and tell the app when it is new. */
+    touch(instance: string, client: string, source: string, now = Date.now()): void {
+        if (!client) return;
+        let seen = this.presence.get(instance);
+        if (!seen) {
+            seen = new Map();
+            this.presence.set(instance, seen);
+        }
+        const p = seen.get(client);
+        if (p) {
+            p.lastSeen = now;
+            return;
+        }
+        seen.set(client, { client, source, firstSeen: now, lastSeen: now });
+        if (this.instances[instance])
+            this.feed(instance).system(client, { type: 'ezp.presence', state: 'here', source }, now);
+    }
+
+    /** Pages the player has heard from within the away time. */
+    clients(instance: string): AppClientPresence[] {
+        return [...(this.presence.get(instance)?.values() ?? [])];
+    }
+
+    /** Drop everyone not heard from within the away time, telling the app; `now` is for tests. */
+    sweepPresenceAt(now: number): void {
+        for (const [instance, seen] of this.presence) {
+            for (const [client, p] of seen) {
+                if (now - p.lastSeen < PRESENCE_AWAY_MS) continue;
+                seen.delete(client);
+                if (this.instances[instance])
+                    this.feed(instance).system(client, { type: 'ezp.presence', state: 'gone', source: p.source }, now);
+            }
+            if (seen.size === 0) this.presence.delete(instance);
+        }
+    }
 
     /** Replace the instance set. Feeds and statuses of instances that are gone go with them. */
     setInstances(next: Record<string, AppsAuthEntry>): void {
@@ -73,6 +121,7 @@ export class AppsRuntime {
             this.feeds.get(name)?.close();
             this.feeds.delete(name);
             delete this.statuses[name];
+            this.presence.delete(name);
             for (const ws of this.live.get(name) ?? []) ws.close(1001, 'app instance removed');
             this.live.delete(name);
         }
@@ -146,10 +195,10 @@ export class AppsRuntime {
         }
     }
 
-    /** The instances visitors may see right now. */
+    /** The instances visitors may see right now: running, and not kept off the list by the owner. */
     publicList(): { instance: string; name: string; icon?: string; description?: string; page: string }[] {
         return Object.entries(this.instances)
-            .filter(([, e]) => e.running)
+            .filter(([, e]) => e.running && e.exposure === 'public')
             .map(([instance, e]) => ({
                 instance,
                 name: e.title,
@@ -246,12 +295,29 @@ function senderOf(ctx: Koa.Context, apps: AppsRuntime): AppInputSender {
     return apps.ownerOf(tokenOf(ctx)) ?? { address: ctx.ip };
 }
 
+/** The cloud forwarder marks its requests; anything else came from the home network. */
+const viaCloud = (ctx: Koa.Context) => ctx.get('x-ezp-source') === 'cloud';
+
+/** A home-network-only instance answers the cloud with 403, on every one of its routes and pages. */
+function keptLocal(ctx: Koa.Context, entry: AppsAuthEntry | undefined): boolean {
+    return entry?.exposure === 'local' && viaCloud(ctx);
+}
+
 /** Routes the app process and its pages call. Web app only; never on the kiosk. */
 export function registerAppsRoutes(router: Router, apps: AppsRuntime, deps: AppsApiDeps): void {
     const notFound = (ctx: Koa.Context) => {
         ctx.status = 404;
         ctx.body = { error: 'no such app instance' };
     };
+    router.use(async (ctx, next) => {
+        const m = ctx.path.match(/^\/api\/ezp\/apps\/([^/]+)\//);
+        if (m && keptLocal(ctx, apps.entry(decodeURIComponent(m[1])))) {
+            ctx.status = 403;
+            ctx.body = { error: 'this app is only on the home network' };
+            return;
+        }
+        await next();
+    });
     /** The instance's own token, for routes only its process may call. */
     const authed = (ctx: Koa.Context, entry: AppsAuthEntry): boolean => {
         if (!entry.token) {
@@ -270,7 +336,13 @@ export function registerAppsRoutes(router: Router, apps: AppsRuntime, deps: Apps
     router.get('/api/ezp/apps', (ctx) => {
         ctx.set('Cache-Control', 'no-store');
         ctx.body = {
-            ...(deps.getState('apps') ?? { apps: [], instances: [], defaultSchedule: [], inputMappings: [] }),
+            ...(deps.getState('apps') ?? {
+                apps: [],
+                instances: [],
+                defaultSchedule: [],
+                defaults: APP_DEFAULTS,
+                inputMappings: [],
+            }),
             recentInputs: apps.recentInputs(),
         };
     });
@@ -285,6 +357,13 @@ export function registerAppsRoutes(router: Router, apps: AppsRuntime, deps: Apps
         ctx.body = { ...(await deps.appsCommand(cmd)), recentInputs: apps.recentInputs() };
     });
 
+    // What apps should assume: no auth, so an app's own settings page can show it too.
+    router.get('/api/ezp/apps/defaults', (ctx) => {
+        ctx.set('Access-Control-Allow-Origin', '*');
+        ctx.set('Cache-Control', 'no-store');
+        ctx.body = deps.getState('apps')?.defaults ?? APP_DEFAULTS;
+    });
+
     router.get('/api/ezp/apps/public', (ctx) => {
         ctx.set('Access-Control-Allow-Origin', '*');
         ctx.set('Cache-Control', 'no-store');
@@ -295,7 +374,18 @@ export function registerAppsRoutes(router: Router, apps: AppsRuntime, deps: Apps
         if (!apps.entry(ctx.params.name)) return notFound(ctx);
         ctx.set('Access-Control-Allow-Origin', '*');
         ctx.set('Cache-Control', 'no-store');
+        // The SDK names its client on every poll, which is how the player knows who is still there.
+        if (typeof ctx.query.client === 'string')
+            apps.touch(ctx.params.name, clientOf(ctx.query.client), sourceOf(ctx));
         ctx.body = apps.status(ctx.params.name);
+    });
+
+    router.get('/api/ezp/apps/:name/clients', (ctx) => {
+        const entry = apps.entry(ctx.params.name);
+        if (!entry) return notFound(ctx);
+        if (!authed(ctx, entry)) return;
+        ctx.set('Cache-Control', 'no-store');
+        ctx.body = { clients: apps.clients(ctx.params.name) };
     });
 
     router.put('/api/ezp/apps/:name/status', async (ctx) => {
@@ -330,12 +420,12 @@ export function registerAppsRoutes(router: Router, apps: AppsRuntime, deps: Apps
             ctx.body = { error: 'event is larger than 64 KB' };
             return;
         }
-        // The cloud forwarder marks its requests; anything else came from the LAN.
-        const source = ctx.get('x-ezp-source') === 'cloud' ? 'cloud' : 'lan';
+        const source = sourceOf(ctx);
         const client =
             typeof body.client === 'string' && body.client.trim()
-                ? body.client.trim().slice(0, 64)
+                ? clientOf(body.client)
                 : ctx.get('x-ezp-client') || ctx.ip;
+        apps.touch(ctx.params.name, client, source);
         const r = apps.feed(ctx.params.name).push(source, client, body.data);
         if ('refused' in r) {
             ctx.status = 429;
@@ -479,9 +569,20 @@ async function parseJsonBody(ctx: Koa.Context, limit: number): Promise<unknown> 
     }
 }
 
+const LOCAL_ONLY_HTML = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home network only</title><body style="font-family:system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0">
+<div style="text-align:center"><h1>Only at the show</h1><p>This one is reached on the show's own network, not from here.</p></div>`;
+
 const UNAVAILABLE_HTML = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Not available</title><body style="font-family:system-ui;background:#111;color:#eee;display:grid;place-items:center;height:100vh;margin:0">
 <div style="text-align:center"><h1>Not available right now</h1><p>This part of the show is switched off at the moment. Try again later.</p></div>`;
+
+/** Player-provided scripts at the apps root: the page SDK, the model picker, and the Node app library. */
+const SERVED_SCRIPTS: Record<string, string> = {
+    '/apps/_sdk.js': APPS_SDK_JS,
+    '/apps/_picker.js': APPS_PICKER_JS,
+    '/apps/_app.mjs': APPS_LIB_MJS,
+};
 
 /**
  * Pages: `/apps/<instance>/…` (visitors) and `/apps/<instance>/config/…` (owner), with
@@ -492,10 +593,11 @@ const UNAVAILABLE_HTML = `<!doctype html><meta charset="utf-8"><meta name="viewp
 export function appsPagesMiddleware(apps: AppsRuntime): Koa.Middleware {
     return async (ctx, next) => {
         if (!ctx.path.startsWith('/apps/')) return next();
-        if (ctx.path === '/apps/_sdk.js') {
+        const served = SERVED_SCRIPTS[ctx.path];
+        if (served) {
             ctx.type = 'application/javascript; charset=utf-8';
             ctx.set('Cache-Control', 'public, max-age=300');
-            ctx.body = APPS_SDK_JS;
+            ctx.body = served;
             return;
         }
         const m = ctx.path.match(/^\/apps\/([^/]+)(\/.*)?$/);
@@ -507,6 +609,12 @@ export function appsPagesMiddleware(apps: AppsRuntime): Koa.Middleware {
             ctx.body = 'no such app instance';
             return;
         }
+        if (keptLocal(ctx, entry)) {
+            ctx.status = 403;
+            ctx.type = 'text/html';
+            ctx.body = LOCAL_ONLY_HTML;
+            return;
+        }
         if (m[2] === undefined) {
             ctx.redirect(`${ctx.path}/${ctx.search}`);
             return;
@@ -514,10 +622,10 @@ export function appsPagesMiddleware(apps: AppsRuntime): Koa.Middleware {
         let rest = m[2];
         // The SDK and its context sit next to every page, at any depth, so pages load them with a
         // relative path and never need to know whether they are on the LAN or behind the cloud.
-        if (rest.endsWith('/_sdk.js')) {
+        if (rest.endsWith('/_sdk.js') || rest.endsWith('/_picker.js')) {
             ctx.type = 'application/javascript; charset=utf-8';
             ctx.set('Cache-Control', 'public, max-age=300');
-            ctx.body = APPS_SDK_JS;
+            ctx.body = rest.endsWith('/_sdk.js') ? APPS_SDK_JS : APPS_PICKER_JS;
             return;
         }
         if (rest.endsWith('/_context.json')) {
@@ -637,11 +745,15 @@ function proxyToInstance(ctx: Koa.Context, entry: AppsAuthEntry, pathWithinApp: 
     });
 }
 
+/** The cloud forwarder marks its requests; anything else came from the LAN. */
+const sourceOf = (ctx: Koa.Context) => (ctx.get('x-ezp-source') === 'cloud' ? 'cloud' : 'lan');
+const clientOf = (raw: string) => raw.trim().slice(0, 64);
+
 /** `WS /api/ezp/apps/<instance>/live`: push-only status snapshots. */
 export function attachAppsLiveUpgrade(server: httpMod.Server, apps: AppsRuntime): void {
     const wss = new WebSocketServer({ noServer: true });
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-        const pathname = (req.url ?? '').split('?')[0];
+        const [pathname, query = ''] = (req.url ?? '').split('?');
         const m = pathname.match(/^\/api\/ezp\/apps\/([^/]+)\/live$/);
         if (!m) return; // leave for the other upgrade handlers
         const name = decodeURIComponent(m[1]);
@@ -650,9 +762,11 @@ export function attachAppsLiveUpgrade(server: httpMod.Server, apps: AppsRuntime)
             socket.destroy();
             return;
         }
+        const client = new URLSearchParams(query).get('client');
         wss.handleUpgrade(req, socket, head, (ws) => {
             // Inbound frames are ignored: events go over HTTP so the source is known.
             ws.on('message', () => {});
+            if (client) apps.touch(name, clientOf(client), 'lan');
             apps.addLive(name, ws);
         });
     });

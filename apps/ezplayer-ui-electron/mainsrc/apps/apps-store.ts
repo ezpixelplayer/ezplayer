@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
-import type { AppInputMapping, AppInstanceRecord, CloudPollScheduleEntry, InstalledApp } from '@ezplayer/ezplayer-core';
+import type {
+    AppDefaults,
+    AppInputMapping,
+    AppInstanceRecord,
+    CloudPollScheduleEntry,
+    InstalledApp,
+} from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS } from '@ezplayer/ezplayer-core';
+import { APPS_LIB_MJS } from './apps-lib.js';
 import { atomicWriteFile } from '../data/atomicWrite.js';
 import { settingsPath } from '../data/SettingsDir.js';
 import { APP_NAME_RE, MANIFEST_FILE, parseManifest } from './apps-manifest.js';
@@ -14,11 +22,41 @@ export const APPS_DATA_DIR = 'apps-data';
 export interface AppsFile {
     instances: AppInstanceRecord[];
     defaultSchedule: CloudPollScheduleEntry[];
+    defaults: AppDefaults;
     pythonPath?: string;
     inputMappings: AppInputMapping[];
 }
 
-const EMPTY: AppsFile = { instances: [], defaultSchedule: [], inputMappings: [] };
+const EMPTY: AppsFile = { instances: [], defaultSchedule: [], defaults: { ...APP_DEFAULTS }, inputMappings: [] };
+
+/** Clean copy of the owner's app defaults; anything missing or off the scale is the built-in value. */
+export function cleanDefaults(raw: Partial<AppDefaults> | undefined, base: AppDefaults = APP_DEFAULTS): AppDefaults {
+    const num = (v: unknown, lo: number, hi: number, dflt: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : dflt;
+    };
+    return {
+        fps: num(raw?.fps, 5, 60, base.fps),
+        idleMinutes: num(raw?.idleMinutes, 0, 1440, base.idleMinutes),
+    };
+}
+
+/** Where the player keeps the app library for processes to import; `_lib` has no manifest, so the scan skips it. */
+export function appLibPath(showFolder: string): string {
+    return path.join(appsDir(showFolder), '_lib', 'app.mjs');
+}
+
+/** Write the library the player ships, so every process imports this player's version. */
+export async function writeAppLib(showFolder: string): Promise<void> {
+    const file = appLibPath(showFolder);
+    try {
+        if ((await fsp.readFile(file, 'utf8')) === APPS_LIB_MJS) return;
+    } catch {
+        /* not there yet */
+    }
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await atomicWriteFile(file, APPS_LIB_MJS);
+}
 
 export function appsFilePath(showFolder: string): string {
     return settingsPath(showFolder, 'apps.json');
@@ -36,8 +74,15 @@ export async function loadAppsFile(showFolder: string): Promise<AppsFile> {
     try {
         const raw = JSON.parse(await fsp.readFile(appsFilePath(showFolder), 'utf8')) as Partial<AppsFile>;
         return {
-            instances: Array.isArray(raw.instances) ? raw.instances.filter(validInstance) : [],
+            instances: Array.isArray(raw.instances)
+                ? raw.instances.filter(validInstance).map((i) => ({
+                      ...i,
+                      // Anything but the two narrower choices means public.
+                      exposure: i.exposure === 'unlisted' || i.exposure === 'local' ? i.exposure : undefined,
+                  }))
+                : [],
             defaultSchedule: Array.isArray(raw.defaultSchedule) ? raw.defaultSchedule : [],
+            defaults: cleanDefaults(raw.defaults),
             pythonPath: typeof raw.pythonPath === 'string' && raw.pythonPath !== '' ? raw.pythonPath : undefined,
             inputMappings: Array.isArray(raw.inputMappings) ? raw.inputMappings : [],
         };
@@ -45,7 +90,7 @@ export async function loadAppsFile(showFolder: string): Promise<AppsFile> {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
             console.error('[apps] apps.json unreadable, starting empty:', err);
         }
-        return { ...EMPTY, instances: [], defaultSchedule: [], inputMappings: [] };
+        return { ...EMPTY, instances: [], defaultSchedule: [], defaults: { ...APP_DEFAULTS }, inputMappings: [] };
     }
 }
 

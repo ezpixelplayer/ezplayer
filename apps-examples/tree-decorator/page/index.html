@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0a14">
+<title>Tree Decorator</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0a14; --panel: #1b1730; --panel2: #261f42; --line: #3a3160; --text: #f3f1fb; --dim: #9a93b8; --accent: #ffc83a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 15px/1.25 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; max-width: 520px; margin: 0 auto; user-select: none; -webkit-user-select: none; }
+  button { font: inherit; color: inherit; }
+
+  header { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 12px 0; }
+  h1 { margin: 0; font-size: 19px; }
+  .icon { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); font-size: 18px; cursor: pointer; }
+  #banner { flex: none; min-height: 22px; padding: 2px 12px; text-align: center; font-size: 13px; color: var(--dim); }
+  #banner.alert { color: #ffb347; }
+  #banner.edit { color: var(--accent); font-weight: 600; }
+
+  #stage { flex: 1; min-height: 0; margin: 0 10px; border-radius: 16px; background: radial-gradient(ellipse at 50% 30%, #12301f, #07150c 75%); overflow: hidden; }
+  /* The tree at the model's own resolution: a canvas of its pixels under an SVG in the same pixel units for the ornaments. */
+  #box { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  #pix { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #tree { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; overflow: visible; }
+
+  #dock { position: relative; flex: none; background: var(--panel); border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; margin-top: 8px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 8px; }
+  #dock.editing { border-top-color: var(--accent); }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .scroll { overflow-x: auto; scrollbar-width: none; }
+  .scroll::-webkit-scrollbar { display: none; }
+
+  .swatch { flex: 1 1 0; min-width: 28px; max-width: 44px; aspect-ratio: 1; border-radius: 50%; border: 3px solid transparent; padding: 0; cursor: pointer; }
+  .swatch.on { border-color: #fff; box-shadow: 0 0 0 2px var(--bg) inset; }
+  #colors { justify-content: space-between; }
+
+  #tile { flex: none; width: 60px; height: 60px; border-radius: 14px; border: 2px dashed var(--accent); background: radial-gradient(#1d3a2a, #0a1a12); display: grid; place-items: center; touch-action: none; cursor: grab; }
+  #tile svg { width: 40px; height: 40px; overflow: visible; }
+  #shapes { flex: 1; gap: 6px; }
+  .shape { flex: none; width: 58px; height: 60px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 10px; color: var(--dim); cursor: pointer; padding: 0; }
+  .shape b { font-size: 22px; font-weight: 400; line-height: 1; }
+  .shape.on { border-color: var(--accent); color: var(--text); }
+
+  .seg { display: flex; flex: 1; border: 2px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .seg button { flex: 1; border: 0; background: var(--panel2); padding: 10px 4px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: #1a1405; }
+  .pill { flex: none; border: 2px solid var(--line); border-radius: 12px; background: var(--panel2); padding: 10px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .pill.go { border-color: var(--accent); color: var(--accent); }
+
+  #stage { position: relative; }
+  .pal { display: none; position: absolute; z-index: 5; padding: 8px 10px 10px; background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.55); text-align: center; }
+  .pal.open { display: block; }
+  .pal h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
+  .palDot { display: block; width: 44px; height: 44px; margin: 0 auto; padding: 0; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--bg), 0 2px 8px rgba(0,0,0,.5); cursor: pointer; }
+  .palGrid { display: none; margin-top: 8px; grid-template-columns: repeat(6, 24px); gap: 5px; padding: 6px; background: #eef0ee; border-radius: 6px; }
+  .pal.grid .palGrid { display: grid; }
+  .pc { width: 24px; height: 24px; padding: 0; border: 1px solid #fff; border-right-color: #7c7c7c; border-bottom-color: #7c7c7c; box-shadow: 1px 1px 0 #3a3a3a; cursor: pointer; }
+  .pc.on { outline: 2px solid #000; outline-offset: 1px; }
+  #lead { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+  #lead line { stroke: #ffc83a; stroke-width: 2; stroke-linecap: round; }
+  #lead circle { fill: #ffc83a; }
+  .tsel { stroke: #fff !important; stroke-opacity: 1 !important; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+
+  .rm { cursor: pointer; display: none; }
+  .sel .rm { display: block; }
+  .deco { cursor: grab; }
+  .sel .ring { display: block; }
+  .ring { display: none; fill: none; stroke: #fff; }
+  .glow-twinkle { animation: tw 1.6s ease-in-out infinite; }
+  @keyframes tw { 50% { opacity: 0.55; } }
+  #ghost { position: fixed; left: 0; top: 0; width: 64px; height: 64px; pointer-events: none; display: none; z-index: 10; transform: translate(-50%, -50%); }
+  #ghost svg { width: 100%; height: 100%; overflow: visible; }
+  body.off #dock { opacity: 0.4; pointer-events: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>&#127876; Decorate the tree</h1>
+  <button class="icon" id="clear" aria-label="Clear the tree" title="Clear the tree">&#128465;</button>
+</header>
+<div id="banner">Connecting...</div>
+
+<div id="stage">
+  <div id="box">
+    <canvas id="pix" width="24" height="32"></canvas>
+    <svg id="tree" viewBox="0 0 24 32" aria-label="The tree">
+      <polygon id="treeShape" fill="transparent" stroke="#ffc83a" stroke-opacity="0.6" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      <g id="topper"></g>
+      <g id="layer"></g>
+    </svg>
+  </div>
+  <svg id="lead"></svg>
+</div>
+
+<div id="dock">
+  <div class="row" id="colors"></div>
+  <div class="row">
+    <div id="tile" title="Drag me onto the tree"></div>
+    <div class="row scroll" id="shapes"></div>
+  </div>
+  <div class="row">
+    <div class="seg" id="sizes"></div>
+    <div class="seg" id="glows"></div>
+  </div>
+  <div class="row">
+    <button class="pill go" id="done" style="display:none">&#10004; Done</button>
+  </div>
+</div>
+<div id="ghost"></div>
+
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = 'http://www.w3.org/2000/svg';
+  // Ornament diameter as a fraction of the model's width, never under a pixel: the same rule the player paints with.
+  var SIZE = { small: 1 / 12, medium: 1 / 8, large: 1 / 5 };
+  var TOPPER_Y = 34 / 400;
+  var COLORS = ['#ff2a2a', '#ffc83a', '#2f7bff', '#ffffff', '#ff5fc8', '#a855ff', '#ff8c1a', '#3df0ff'];
+  var TREE_COLORS = ['#1f9d4a'].concat(COLORS);
+  var SHAPES = [
+    ['bauble', '🔴', 'Bauble'], ['cane', '🍭', 'Cane'], ['star', '⭐', 'Star'], ['bell', '🔔', 'Bell'],
+    ['present', '🎁', 'Present'], ['snowflake', '❄️', 'Snow'], ['heart', '💗', 'Heart']
+  ];
+  var SIZES = [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']];
+  var GLOWS = [['none', 'No glow'], ['steady', '✨ Glow'], ['twinkle', '🌟 Twinkle']];
+  var app = null; // the app SDK connection; the tree's state arrives as the app's status
+
+  var game = { phase: 'off', enabled: false, treeColor: '#1f9d4a', starColor: '#ffd23a', decorations: [], max: 40, message: 'Connecting...', grid: { width: 24, height: 32, shape: 'tree' } };
+  var pick = { shape: 'present', color: '#ff2a2a', size: 'medium', glow: 'none' };
+  var W = 24, H = 32, unit = 10; // the model's buffer, and screen pixels per model pixel
+  function radius(size) { return Math.max(1, W * (SIZE[size] || SIZE.medium)) / 2; }
+  // A fill-shape model is a cone whose buffer is the rectangle wrapped around it, so the phone shows the
+  // buffer squeezed into a triangle: row y is drawn centered, TOP of the base width at the apex, all of it at
+  // the bottom, with a page-only trunk below. "View" coordinates are that picture, in model pixel units.
+  var TOP = 0.15, TRUNK = 0.1;
+  function isFill() { return game.grid.shape === 'fill'; }
+  function viewH() { return isFill() ? H + H * TRUNK : H; }
+  function rowWidth(vy) { return isFill() ? W * (TOP + (1 - TOP) * Math.min(1, Math.max(0, vy / H))) : W; }
+  function toView(x, y) { var vy = y * H, rw = rowWidth(vy); return { x: W / 2 + (x - 0.5) * rw, y: vy, s: rw / W }; }
+  function fromView(vx, vy) { return { x: 0.5 + (vx - W / 2) / rowWidth(vy), y: vy / H }; }
+  function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+  var selected = null; // id of the ornament being edited, if any
+  var dragging = false;
+  var removed = {}; // ids removed here and not yet confirmed by the player
+  var ignoreUp = false; // the finger that pressed a cross must not also tap the tree
+
+  // ---- Shapes, in the same unit space (-1..1) the player uses on the matrix ----
+  function pts(list) { return list.map(function (p) { return p.join(','); }).join(' '); }
+  var STAR = [];
+  for (var i = 0; i < 10; i++) { var a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.42 : 1; STAR.push([r * Math.cos(a), r * Math.sin(a)]); }
+  var HEART = [];
+  for (var j = 0; j < 60; j++) {
+    var t = (j / 60) * Math.PI * 2;
+    HEART.push([(16 * Math.pow(Math.sin(t), 3)) / 16 * 0.95, -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16 + 0.1]);
+  }
+  function bellHalf(v) { return v < -0.2 ? 0.55 * Math.sqrt(Math.max(0, 1 - Math.pow((v + 0.2) / 0.7, 2))) : 0.55 + 0.4 * Math.pow((v + 0.2) / 0.75, 2); }
+  var BELL = (function () {
+    var vs = [];
+    for (var k = 0; k < 24; k++) vs.push(-0.9 + (k * 1.45) / 23);
+    var right = vs.map(function (v) { return [bellHalf(v), v]; });
+    var left = vs.slice().reverse().map(function (v) { return [-bellHalf(v), v]; });
+    return right.concat(left);
+  })();
+  var CANE = 'M-0.4 0.95 L-0.4 -0.35 ';
+  for (var m = 0; m < 13; m++) {
+    var ang = Math.PI - (m * Math.PI) / 12;
+    CANE += 'L' + (0.4 * Math.cos(ang)).toFixed(3) + ' ' + (-0.35 - 0.4 * Math.sin(ang)).toFixed(3) + ' ';
+  }
+  CANE += 'L0.4 -0.1';
+  function ribbonFor(c) { return c === '#ffc83a' || c === '#ff8c1a' ? '#ffffff' : '#ffc83a'; }
+
+  function shapeSvg(shape, c) {
+    switch (shape) {
+      case 'bauble': return '<circle r="1" fill="' + c + '"/><circle cx="-0.35" cy="-0.35" r="0.22" fill="#fff" opacity="0.35"/>';
+      case 'star': return '<polygon points="' + pts(STAR) + '" fill="' + c + '"/>';
+      case 'heart': return '<polygon points="' + pts(HEART) + '" fill="' + c + '"/>';
+      case 'bell': return '<polygon points="' + pts(BELL) + '" fill="' + c + '"/><circle cx="0" cy="0.78" r="0.2" fill="#fff"/>';
+      case 'present':
+        var rb = ribbonFor(c);
+        return '<rect x="-0.8" y="-0.45" width="1.6" height="1.3" fill="' + c + '"/><rect x="-0.14" y="-0.45" width="0.28" height="1.3" fill="' + rb + '"/>' +
+          '<rect x="-0.8" y="0.06" width="1.6" height="0.28" fill="' + rb + '"/><circle cx="-0.3" cy="-0.65" r="0.3" fill="' + rb + '"/><circle cx="0.3" cy="-0.65" r="0.3" fill="' + rb + '"/>';
+      case 'snowflake':
+        return '<g stroke="' + c + '" stroke-width="0.26" stroke-linecap="round"><path d="M0 -0.95V0.95M-0.82 -0.475L0.82 0.475M-0.82 0.475L0.82 -0.475"/></g>';
+      case 'cane':
+        return '<path d="' + CANE + '" pathLength="7" fill="none" stroke="#fff" stroke-width="0.34"/>' +
+          '<path d="' + CANE + '" pathLength="7" fill="none" stroke="' + c + '" stroke-width="0.34" stroke-dasharray="1 1"/>';
+    }
+    return '';
+  }
+  function svgOf(d) { return '<svg viewBox="-1.1 -1.1 2.2 2.2">' + shapeSvg(d.shape, d.color) + '</svg>'; }
+
+  // ---- Talking to the player ----
+  function apply(s) {
+    if (!s) return;
+    // Ornaments the visitor just removed stay gone until the player confirms, so a late answer cannot bring one back.
+    for (var id in removed) if (!s.decorations.some(function (d) { return String(d.id) === id; })) delete removed[id];
+    s.decorations = s.decorations.filter(function (d) { return !removed[d.id]; });
+    if (!s.grid || !(s.grid.width > 0) || !(s.grid.height > 0)) s.grid = game.grid;
+    if (!s.starColor) s.starColor = game.starColor;
+    var regrid = s.grid.width !== W || s.grid.height !== H || s.grid.shape !== game.grid.shape;
+    game = s;
+    if (regrid) { W = s.grid.width; H = s.grid.height; layout(); }
+    if (selected !== null && !s.decorations.some(function (d) { return d.id === selected; })) selected = null;
+    // Statuses arrive often (heartbeats, other visitors); only a change in what is drawn is worth a render.
+    var key = JSON.stringify([s.phase, s.treeColor, s.starColor, s.decorations, s.max, s.grid, s.message, selected]);
+    if (key === shown) return;
+    shown = key;
+    renderControls();
+    renderTree();
+  }
+  var shown = '';
+  // A change is sent to the app as an event; the app answers by publishing its new status.
+  function send(msg) {
+    if (app) app.send(msg).catch(function (e) { $('banner').textContent = 'Could not send: ' + e.message; $('banner').className = 'alert'; });
+  }
+  function onStatus(s) {
+    if (dragging || !s || !Array.isArray(s.decorations)) return;
+    apply(s);
+  }
+  function connect() {
+    app = EZApp.connect();
+    app.ready.then(function () { app.onStatus(onStatus); }, function () {
+      $('banner').textContent = 'Cannot reach the player.'; $('banner').className = 'alert';
+    });
+  }
+
+  // ---- Controls ----
+  function change(patch) {
+    for (var k in patch) pick[k] = patch[k];
+    if (selected !== null) { patch.type = 'update'; patch.id = selected; send(patch); }
+    renderControls();
+  }
+
+  // The dock's buttons are made once and only marked afterwards: a rebuild under a finger loses the tap.
+  function buttons(container, list, cls, label, key) {
+    list.forEach(function (o) {
+      var b = document.createElement('button');
+      b.className = cls;
+      b.dataset.v = o[0];
+      label(b, o);
+      b.onclick = function () { var patch = {}; patch[key] = o[0]; change(patch); };
+      container.appendChild(b);
+    });
+  }
+  function mark(container, value) {
+    var kids = container.children;
+    for (var k = 0; k < kids.length; k++) kids[k].classList.toggle('on', kids[k].dataset.v === value);
+  }
+  function buildControls() {
+    buttons($('colors'), COLORS.map(function (c) { return [c]; }), 'swatch', function (b, o) { b.style.background = o[0]; b.setAttribute('aria-label', o[0]); }, 'color');
+    buttons($('shapes'), SHAPES, 'shape', function (b, o) { b.innerHTML = '<b>' + o[1] + '</b>' + o[2]; }, 'shape');
+    buttons($('sizes'), SIZES, '', function (b, o) { b.textContent = o[1]; }, 'size');
+    buttons($('glows'), GLOWS, '', function (b, o) { b.textContent = o[1]; }, 'glow');
+  }
+
+  function renderControls() {
+    document.body.className = game.phase === 'off' ? 'off' : '';
+    $('dock').className = selected !== null ? 'editing' : '';
+    $('done').style.display = selected !== null ? '' : 'none';
+    $('tile').innerHTML = svgOf(pick);
+    mark($('colors'), pick.color);
+    mark($('shapes'), pick.shape);
+    mark($('sizes'), pick.size);
+    mark($('glows'), pick.glow);
+    renderPalette();
+  }
+
+  // ---- Contextual color palettes: the selected prop or the star on the left, the tree on the right ----
+  function renderPalette() {
+    var d = selected !== null ? game.decorations.filter(function (o) { return o.id === selected; })[0] : null;
+    if (dragging) { leftPal.hide(); rightPal.hide(); }
+    else if (d) {
+      leftPal.set(d.id, 'Prop color', pick.color, function (c) { change({ color: c }); });
+      var v = toView(d.x, d.y);
+      leftPal.place(v.x, v.y, Math.max(radius(d.size), 16 / unit));
+      rightPal.hide();
+    } else { // nothing selected: the star's and the tree's own palettes
+      leftPal.set('star', 'Star color', game.starColor, function (c) { send({ type: 'starColor', color: c }); }, drawTopper);
+      var sv = toView(0.5, TOPPER_Y);
+      leftPal.place(sv.x, sv.y, radius('medium'));
+      rightPal.set('tree', 'Tree color', game.treeColor, function (c) { send({ type: 'treeColor', color: c }); }, drawPixels);
+      var tv = toView(0.57, 0.25);
+      rightPal.place(tv.x, tv.y, 0);
+    }
+    $('treeShape').setAttribute('class', !d && !dragging && game.phase !== 'off' ? 'tsel' : '');
+  }
+  // A fixed grid of colors: tap one to use it.
+  var PALETTE = [
+    '#000000', '#400a00', '#7a0f00', '#7b4136', '#ff2200', '#f98577',
+    '#808000', '#7f4000', '#ff8c00', '#ff8c40', '#ffff00', '#ffff80',
+    '#808040', '#004000', '#008000', '#40ff00', '#80ff00', '#80ff80',
+    '#808080', '#004040', '#008040', '#208080', '#40ff40', '#40ff80',
+    '#408080', '#000080', '#2020ff', '#104080', '#40ffff', '#80ffff',
+    '#c0c0c0', '#000040', '#1010a0', '#8080ff', '#2080c0', '#2f80ff',
+    '#400040', '#400030', '#801080', '#800040', '#8080c0', '#ff80c0',
+    '#ffffff', '#400080', '#8020ff', '#ff2080', '#ff40ff', '#ff80ff'
+  ];
+  // A palette card in a top corner of the stage, joined to its object by a line. Tap the dot for the grid of colors.
+  function palette(side) {
+    var card = document.createElement('div'), title = document.createElement('h2'), dot = document.createElement('button'), grid = document.createElement('div');
+    card.className = 'pal';
+    dot.type = 'button'; dot.className = 'palDot'; dot.title = 'Pick a color'; dot.setAttribute('aria-label', 'Pick a color');
+    grid.className = 'palGrid'; grid.setAttribute('role', 'listbox'); grid.setAttribute('aria-label', 'Colors');
+    card.appendChild(title); card.appendChild(dot); card.appendChild(grid);
+    $('stage').appendChild(card);
+    var line = document.createElementNS(NS, 'line'), end = document.createElementNS(NS, 'circle');
+    end.setAttribute('r', 3.5);
+    $('lead').appendChild(line); $('lead').appendChild(end);
+    var p = { key: null, open: false, cur: '', apply: null, live: null };
+    PALETTE.forEach(function (c) {
+      var b = document.createElement('button');
+      b.className = 'pc'; b.type = 'button'; b.dataset.c = c;
+      b.style.background = c; b.setAttribute('aria-label', c);
+      b.onclick = function () {
+        p.cur = c; mark();
+        if (p.live) p.live(c);
+        if (p.apply) p.apply(c);
+        p.open = false; renderPalette(); // the grid closes once a color is chosen
+      };
+      grid.appendChild(b);
+    });
+    dot.onclick = function () { p.open = !p.open; renderPalette(); };
+    function mark() {
+      var kids = grid.children;
+      for (var k = 0; k < kids.length; k++) kids[k].classList.toggle('on', kids[k].dataset.c === p.cur.toLowerCase());
+    }
+    p.set = function (key, label, color, onSet, onLive) {
+      if (key !== p.key) { p.key = key; p.open = false; }
+      title.textContent = label;
+      p.apply = onSet; p.live = onLive || null; p.cur = color; mark();
+      dot.style.background = color;
+    };
+    p.hide = function () { card.className = 'pal'; line.style.display = 'none'; end.style.display = 'none'; };
+    // (ax, ay) is the object in model pixels; pad keeps the line's end off it.
+    p.place = function (ax, ay, pad) {
+      var st = $('stage').getBoundingClientRect(), ctm = svgEl.getScreenCTM();
+      if (!ctm) return;
+      if (p.open) { if (side === 'left') rightPal.open = false; else leftPal.open = false; }
+      card.className = 'pal open' + (p.open ? ' grid' : '');
+      var w = card.offsetWidth, h = card.offsetHeight;
+      var left = side === 'left' ? 8 : st.width - 8 - w;
+      card.style.left = left + 'px'; card.style.top = '8px';
+      var cx = ctm.a * ax + ctm.e - st.left, cy = ctm.d * ay + ctm.f - st.top;
+      var x1 = side === 'left' ? left + w : left, y1 = 8 + h / 2;
+      var dx = cx - x1, dy = cy - y1, len = Math.hypot(dx, dy) || 1, rr = pad * ctm.a;
+      var ex = cx - (dx / len) * rr, ey = cy - (dy / len) * rr;
+      line.setAttribute('x1', x1); line.setAttribute('y1', y1); line.setAttribute('x2', ex); line.setAttribute('y2', ey);
+      end.setAttribute('cx', ex); end.setAttribute('cy', ey);
+      line.style.display = ''; end.style.display = '';
+    };
+    return p;
+  }
+  var leftPal = palette('left'), rightPal = palette('right');
+  window.addEventListener('resize', function () { layout(); renderPalette(); });
+
+  // ---- The tree ----
+  var layer = $('layer');
+  var svgEl = $('tree');
+  var pix = $('pix');
+  var src = document.createElement('canvas'); // the buffer as the player paints it, before the view squeezes it
+  var drawn = ''; // what the pixel canvas shows, so it is only repainted on a change
+
+  // Fit the view into the stage, keeping model pixels square.
+  function layout() {
+    var st = $('stage').getBoundingClientRect(), vh = viewH();
+    unit = Math.max(0.1, Math.min((st.width - 16) / W, (st.height - 16) / vh));
+    var bw = W * unit, bh = vh * unit, box = $('box');
+    box.style.width = bw + 'px'; box.style.height = bh + 'px';
+    box.style.left = (st.width - bw) / 2 + 'px'; box.style.top = (st.height - bh) / 2 + 'px';
+    svgEl.setAttribute('viewBox', '0 0 ' + W + ' ' + vh);
+    var shape = $('treeShape');
+    if (isFill()) shape.setAttribute('points', (W / 2 - rowWidth(0) / 2) + ',0 ' + (W / 2 + rowWidth(0) / 2) + ',0 ' + W + ',' + H + ' 0,' + H);
+    else shape.setAttribute('points', (W / 2) + ',' + (H * 0.1) + ' ' + (W * 0.9) + ',' + (H * 0.875) + ' ' + (W * 0.1) + ',' + (H * 0.875));
+    drawn = '';
+    drawPixels();
+    drawTopper();
+  }
+  // The same rule the player paints with: the triangle and trunk live in a virtual 300 x 400 space.
+  function pixelOf(px, py) {
+    if (game.grid.shape === 'fill') return 'tree';
+    var x = ((px + 0.5) / W) * 300, y = ((py + 0.5) / H) * 400;
+    if (y >= 40 && y <= 350 && Math.abs(x - 150) <= ((y - 40) / 310) * 120) return 'tree';
+    if (x >= 130 && x <= 170 && y >= 350 && y <= 390) return 'trunk';
+    return '';
+  }
+  // A 5 screen px glow, in the units of a group scaled by r (where a filter's lengths are measured).
+  function glowPx(r) { return 5 / (unit * r); }
+  function hexBytes(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.slice(i, i + 2), 16); }); }
+  function drawPixels(color) {
+    var tree = color || game.treeColor, key = W + 'x' + H + ':' + game.grid.shape + ':' + tree + ':' + unit;
+    if (key === drawn) return;
+    drawn = key;
+    src.width = W; src.height = H;
+    var sctx = src.getContext('2d'), img = sctx.createImageData(W, H), data = img.data;
+    var t = hexBytes(tree), k = [96, 56, 24];
+    for (var py = 0; py < H; py++) for (var px = 0; px < W; px++) {
+      var kind = pixelOf(px, py), i = (py * W + px) * 4, c = kind === 'tree' ? t : kind === 'trunk' ? k : null;
+      if (!c) continue;
+      data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+    }
+    sctx.putImageData(img, 0, 0);
+    // Each buffer row goes to the view at its own width; whole screen pixels, no smoothing, so pixels stay crisp.
+    pix.width = Math.round(W * unit); pix.height = Math.round(viewH() * unit);
+    var ctx = pix.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    for (var r = 0; r < H; r++) {
+      var rw = rowWidth(r + 0.5), x0 = Math.round((W - rw) / 2 * unit), x1 = Math.round((W + rw) / 2 * unit);
+      var y0 = Math.round(r * unit), y1 = Math.round((r + 1) * unit);
+      ctx.drawImage(src, 0, r, W, 1, x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    }
+    if (isFill()) { // the trunk is only on the phone; the model ends at its last row
+      ctx.fillStyle = '#603818';
+      ctx.fillRect(Math.round(W * 0.42 * unit), Math.round(H * unit), Math.round(W * 0.16 * unit), Math.round(H * TRUNK * unit));
+    }
+  }
+  // The star on top of the tree: always there, the same one the player paints.
+  function drawTopper(color) {
+    var c = color || game.starColor, top = $('topper'), v = toView(0.5, TOPPER_Y);
+    top.setAttribute('transform', 'translate(' + v.x + ' ' + v.y + ') scale(' + radius('medium') + ')');
+    top.style.filter = 'drop-shadow(0 0 ' + glowPx(radius('medium')) + 'px ' + c + ')';
+    top.innerHTML = shapeSvg('star', c);
+  }
+
+  function toTree(clientX, clientY) {
+    var p = svgEl.createSVGPoint();
+    p.x = clientX; p.y = clientY;
+    var q = p.matrixTransform(svgEl.getScreenCTM().inverse());
+    return { x: q.x, y: q.y };
+  }
+  // Whether a 0..1 model position is on the tree: the whole buffer for a fill model, the painted outline otherwise.
+  function onTree(m) {
+    if (isFill()) return m.x >= 0 && m.x <= 1 && m.y >= 0 && m.y <= 1;
+    var vx = m.x * 300, vy = m.y * 400;
+    return vy >= 30 && vy <= 360 && Math.abs(vx - 150) <= ((Math.max(vy, 40) - 40) / 310) * 120 + 12;
+  }
+
+  function renderTree() {
+    drawPixels();
+    drawTopper();
+    if (dragging) return;
+    var keep = {};
+    game.decorations.forEach(function (d) {
+      var key = JSON.stringify([d, d.id === selected, unit]);
+      var g = nodes[d.id];
+      if (g && g._key === key) { g._d = d; keep[d.id] = g; return; }
+      g = makeDeco(d);
+      g._key = key; g._d = d;
+      if (nodes[d.id]) layer.replaceChild(g, nodes[d.id]); else layer.appendChild(g);
+      keep[d.id] = g;
+    });
+    for (var id in nodes) if (!keep[id]) layer.removeChild(nodes[id]);
+    nodes = keep;
+    renderPalette();
+    renderBanner();
+  }
+  var nodes = {}; // the drawn decorations by id
+  function makeDeco(d) {
+      var r = radius(d.size), v = toView(d.x, d.y);
+      var touch = Math.max(r, 16 / unit); // a finger-sized target whatever the model's resolution
+      var g = document.createElementNS(NS, 'g');
+      g.setAttribute('class', 'deco' + (d.id === selected ? ' sel' : ''));
+      g.setAttribute('transform', 'translate(' + v.x + ' ' + v.y + ')');
+      var body = document.createElementNS(NS, 'g');
+      // Squeezed sideways with its row, so it covers the same pixels the model lights.
+      body.setAttribute('transform', 'scale(' + (r * v.s) + ' ' + r + ')');
+      body.setAttribute('class', d.glow === 'twinkle' ? 'glow-twinkle' : '');
+      if (d.glow !== 'none') body.style.filter = 'drop-shadow(0 0 ' + glowPx(r) + 'px ' + d.color + ')';
+      body.innerHTML = shapeSvg(d.shape, d.color);
+      // The ring is finger-sized on screen, however small the ornament is on the model.
+      var ring = document.createElementNS(NS, 'circle');
+      ring.setAttribute('class', 'ring'); ring.setAttribute('r', touch * 1.15);
+      ring.style.strokeWidth = 0.1 * touch; ring.style.strokeDasharray = (0.25 * touch) + ' ' + (0.2 * touch);
+      var hit = document.createElementNS(NS, 'circle');
+      hit.setAttribute('r', touch); hit.setAttribute('fill', 'transparent');
+      var x = document.createElementNS(NS, 'g');
+      x.setAttribute('class', 'rm');
+      x.setAttribute('transform', 'translate(' + (touch * 0.8) + ' ' + (-touch * 0.8) + ') scale(' + (1 / unit) + ')');
+      x.innerHTML = '<circle r="11" fill="#d62839" stroke="#fff" stroke-width="1.5"/><path d="M-4 -4L4 4M4 -4L-4 4" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>';
+      x.addEventListener('pointerdown', function (e) {
+        e.stopPropagation(); e.preventDefault();
+        var id = g._d.id;
+        if (selected === id) selected = null;
+        // Gone at once; the player is told in the background.
+        removed[id] = true;
+        game.decorations = game.decorations.filter(function (o) { return o.id !== id; });
+        ignoreUp = true;
+        setTimeout(function () { ignoreUp = false; }, 400);
+        renderControls();
+        renderTree();
+        send({ type: 'remove', id: id });
+      });
+      g.appendChild(body); g.appendChild(ring); g.appendChild(hit); g.appendChild(x);
+      g.addEventListener('pointerdown', function (e) { startMove(e, g, g._d); });
+      return g;
+  }
+  function renderBanner() {
+    var n = game.decorations.length;
+    var b = $('banner');
+    b.className = game.phase === 'off' ? 'alert' : '';
+    if (game.phase === 'off') b.textContent = game.message || 'Decorate the Tree is switched off.';
+    else if (selected !== null) { b.textContent = 'Editing: change color, shape or size below, or drag it.'; b.className = 'edit'; }
+    else if (game.message) b.textContent = game.message;
+    else if (n >= game.max) { b.textContent = 'The tree is full (' + game.max + '). Select one and tap its ✕ to remove it and add more.'; b.className = 'alert'; }
+    else b.textContent = n ? 'Tap the tree to add. Tap a decoration to edit it.' : 'Tap the tree to hang your first decoration!';
+  }
+
+  // Drag an existing ornament; a tap without moving selects it for editing.
+  function startMove(e, g, d) {
+    e.preventDefault();
+    var start = toTree(e.clientX, e.clientY);
+    var from = toView(d.x, d.y), moved = false, pos = { x: from.x, y: from.y };
+    dragging = true;
+    renderPalette();
+    g.setPointerCapture(e.pointerId);
+    function move(ev) {
+      var p = toTree(ev.clientX, ev.clientY);
+      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) * unit < 5) return;
+      moved = true;
+      pos = { x: Math.min(W, Math.max(0, from.x + p.x - start.x)), y: Math.min(viewH(), Math.max(0, from.y + p.y - start.y)) };
+      g.setAttribute('transform', 'translate(' + pos.x + ' ' + pos.y + ')');
+    }
+    function up() {
+      g.removeEventListener('pointermove', move);
+      g.removeEventListener('pointerup', up);
+      g.removeEventListener('pointercancel', up);
+      dragging = false;
+      if (moved) {
+        var m = fromView(pos.x, pos.y);
+        if (onTree(m)) { d.x = clamp01(m.x); d.y = clamp01(m.y); send({ type: 'move', id: d.id, x: d.x, y: d.y }); }
+      } else {
+        selected = selected === d.id ? null : d.id;
+        if (selected !== null) pick = { shape: d.shape, color: d.color, size: d.size, glow: d.glow };
+        renderControls();
+      }
+      renderTree();
+    }
+    g.addEventListener('pointermove', move);
+    g.addEventListener('pointerup', up);
+    g.addEventListener('pointercancel', up);
+  }
+
+  // Hang the picked decoration at a view position.
+  function place(vx, vy) {
+    if (game.phase === 'off') return;
+    var m = fromView(vx, vy);
+    if (!onTree(m)) { $('banner').textContent = 'Drop it on the tree 🎄'; return; }
+    if (game.decorations.length >= game.max) return;
+    send({ type: 'add', shape: pick.shape, color: pick.color, size: pick.size, glow: pick.glow, x: clamp01(m.x), y: clamp01(m.y) });
+  }
+
+  // Tapping empty tree: finish editing, or hang the picked decoration there.
+  svgEl.addEventListener('pointerup', function (e) {
+    if (ignoreUp) { ignoreUp = false; return; }
+    if (e.target.closest && e.target.closest('.deco')) return;
+    if (selected !== null) { selected = null; renderControls(); renderTree(); return; }
+    var p = toTree(e.clientX, e.clientY);
+    place(p.x, p.y);
+  });
+
+  // Drag the preview tile onto the tree.
+  var tile = $('tile'), ghost = $('ghost');
+  tile.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    tile.setPointerCapture(e.pointerId);
+    ghost.innerHTML = svgOf(pick);
+    function at(ev) { ghost.style.left = ev.clientX + 'px'; ghost.style.top = ev.clientY + 'px'; }
+    function drop() { tile.removeEventListener('pointermove', at); tile.removeEventListener('pointerup', up); tile.removeEventListener('pointercancel', drop); ghost.style.display = 'none'; }
+    function up(ev) {
+      drop();
+      var r = svgEl.getBoundingClientRect();
+      if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+        selected = null;
+        var p = toTree(ev.clientX, ev.clientY);
+        place(p.x, p.y);
+        renderControls();
+      }
+    }
+    ghost.style.display = 'block';
+    at(e);
+    tile.addEventListener('pointermove', at);
+    tile.addEventListener('pointerup', up);
+    tile.addEventListener('pointercancel', drop);
+  });
+
+  $('done').onclick = function () { selected = null; renderControls(); renderTree(); };
+  $('clear').onclick = function () {
+    if (confirm('Remove every decoration and reset the tree and star colors?')) { selected = null; send({ type: 'clear' }); renderControls(); }
+  };
+
+  buildControls();
+  layout();
+  renderControls();
+  renderTree();
+  // The player serves the SDK next to every app page, on the LAN and through the cloud.
+  var sdk = document.createElement('script');
+  sdk.src = '_sdk.js';
+  sdk.onload = connect;
+  sdk.onerror = function () { $('banner').textContent = 'Could not load the app SDK.'; $('banner').className = 'alert'; };
+  document.head.appendChild(sdk);
+</script>
+</body>
+</html>

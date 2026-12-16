@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     Autocomplete,
     Button,
     Chip,
     CircularProgress,
-    Collapse,
     Dialog,
     DialogActions,
     DialogContent,
@@ -14,6 +13,7 @@ import {
     FormControl,
     FormControlLabel,
     IconButton,
+    InputAdornment,
     InputLabel,
     MenuItem,
     Paper,
@@ -31,18 +31,22 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import InsightsIcon from '@mui/icons-material/Insights';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import SearchIcon from '@mui/icons-material/Search';
 import SettingsIcon from '@mui/icons-material/Settings';
 import StopIcon from '@mui/icons-material/Stop';
+import TuneIcon from '@mui/icons-material/Tune';
 import UpdateIcon from '@mui/icons-material/Update';
+import VisibilityIcon from '@mui/icons-material/Visibility';
 import type {
+    AppDefaults,
+    AppExposure,
     AppInputDecl,
     AppInputMapping,
     AppInputSender,
@@ -55,14 +59,14 @@ import type {
     CloudPollScheduleEntry,
     InstalledApp,
 } from '@ezplayer/ezplayer-core';
-import { inputAccepts } from '@ezplayer/ezplayer-core';
+import { APP_DEFAULTS, inputAccepts } from '@ezplayer/ezplayer-core';
 import { Box } from '../../box/Box';
 import { useFrameServerUrl } from '../../../hooks/useFrameServerUrl';
 import { WindowListEditor } from './WindowListEditor';
 
 export const APPS_SETTINGS_SECTION_KEY = 'apps';
 
-const EMPTY: AppsState = { apps: [], instances: [], defaultSchedule: [], inputMappings: [] };
+const EMPTY: AppsState = { apps: [], instances: [], defaultSchedule: [], defaults: APP_DEFAULTS, inputMappings: [] };
 const POLL_MS = 3000;
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -76,25 +80,63 @@ function slugify(title: string): string {
         .slice(0, 40);
 }
 
-const STATE_COLOR: Record<AppInstanceStatus['state'], 'default' | 'success' | 'warning' | 'error' | 'info'> = {
-    running: 'success',
-    starting: 'info',
-    stopped: 'default',
-    disabled: 'default',
-    unavailable: 'warning',
-    failed: 'error',
-    missing: 'error',
-};
-
-// Only the state whose name does not say what to do about it gets a label.
-const STATE_LABEL: Partial<Record<AppInstanceStatus['state'], string>> = { unavailable: 'not scheduled now' };
-
 type Command = (cmd: AppsCommand, label?: string) => Promise<void>;
 
+type ChipColor = 'default' | 'success' | 'warning' | 'error' | 'info';
+
+/** The one line that says what an instance is doing and why. */
+function describeState(
+    inst: AppInstanceStatus,
+    defaultSchedule: CloudPollScheduleEntry[],
+): { label: string; color: ChipColor } {
+    if (inst.state === 'missing') return { label: 'App not installed', color: 'error' };
+    const scheduled = (inst.schedule ?? defaultSchedule).length > 0;
+    const up = inst.state === 'running' || inst.state === 'starting';
+    if (inst.state === 'failed') return { label: 'Failed', color: 'error' };
+    if (inst.override === 'start') {
+        return up
+            ? { label: 'Running temporarily', color: 'success' }
+            : { label: 'Starting temporarily', color: 'info' };
+    }
+    if (inst.override === 'stop') return { label: 'Stopped temporarily', color: 'warning' };
+    if (!inst.enabled) return { label: 'Disabled', color: 'default' };
+    if (inst.state === 'starting') return { label: 'Starting', color: 'info' };
+    if (up) return { label: scheduled ? 'Running as scheduled' : 'Running', color: 'success' };
+    if (!inst.available) return { label: 'Stopped as scheduled', color: 'default' };
+    return { label: 'Stopped', color: 'default' };
+}
+
+const EXPOSURE: Record<AppExposure, { label: string; help: string; color: ChipColor }> = {
+    public: { label: 'Public', help: 'Listed on the show page and open through the cloud.', color: 'default' },
+    unlisted: {
+        label: 'Unlisted',
+        help: 'Open through the cloud to anyone who has the link, but not listed on the show page.',
+        color: 'info',
+    },
+    local: {
+        label: 'Local only',
+        help: 'Only on the home network; the cloud does not pass it through.',
+        color: 'warning',
+    },
+};
+
+const appLabel = (m: { icon?: string; name: string } | undefined, fallback: string) =>
+    m ? `${m.icon ? `${m.icon} ` : ''}${m.name}` : fallback;
+
+type DialogState =
+    | { kind: 'add'; appId?: string }
+    | { kind: 'activity' }
+    | { kind: 'options' }
+    | { kind: 'settings'; name: string }
+    | { kind: 'remove'; name: string }
+    | { kind: 'removeAll' }
+    | { kind: 'uninstallAll' }
+    | null;
+
 /**
- * The Apps tile: installed app packages, their instances, and what each process is doing.
- * State comes from `GET /api/ezp/apps` and changes go through `POST /api/ezp/apps/command`,
- * so the same card works in the desktop app, on the LAN page and through the cloud.
+ * The Apps tile: the list of instances, and dialogs for everything else. State comes from
+ * `GET /api/ezp/apps` and changes go through `POST /api/ezp/apps/command`, so the same card works
+ * in the desktop app, on the LAN page and through the cloud.
  */
 export const AppsSettings: React.FC = () => {
     const { url } = useFrameServerUrl();
@@ -102,6 +144,9 @@ export const AppsSettings: React.FC = () => {
     const [loaded, setLoaded] = useState(false);
     const [busy, setBusy] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [dialog, setDialog] = useState<DialogState>(null);
+    // The install dialog stacks over Add instance, so it has its own flag.
+    const [installOpen, setInstallOpen] = useState(false);
 
     const refresh = useCallback(async () => {
         if (!url) return;
@@ -147,6 +192,8 @@ export const AppsSettings: React.FC = () => {
     );
 
     const appsById = useMemo(() => new Map(state.apps.map((a) => [a.id, a])), [state.apps]);
+    const playerUrl = url ?? '';
+    const selected = dialog && 'name' in dialog ? state.instances.find((i) => i.name === dialog.name) : undefined;
 
     if (!loaded) {
         return (
@@ -158,66 +205,54 @@ export const AppsSettings: React.FC = () => {
     }
 
     return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             {error && (
                 <Alert severity="error" onClose={() => setError(null)}>
                     {error}
                 </Alert>
             )}
 
-            <InstancesSection state={state} appsById={appsById} busy={busy} playerUrl={url ?? ''} command={command} />
-            <Divider />
-            <AvailabilitySection state={state} busy={busy} command={command} />
-            <Divider />
-            <InstalledAppsSection state={state} busy={busy} command={command} />
-            <Divider />
-            <AddAppsSection state={state} busy={busy} command={command} />
-            <Divider />
-            <InputsSection state={state} busy={busy} playerUrl={url ?? ''} command={command} />
-            <Divider />
-            <RuntimeSection state={state} busy={busy} command={command} />
-            <Divider />
-            <UsageSection state={state} appsById={appsById} busy={busy} command={command} />
-        </Box>
-    );
-};
-
-// -- instances ---------------------------------------------------------------------
-
-const InstancesSection: React.FC<{
-    state: AppsState;
-    appsById: Map<string, InstalledApp>;
-    busy: string | null;
-    playerUrl: string;
-    command: Command;
-}> = ({ state, appsById, busy, playerUrl, command }) => {
-    const [creating, setCreating] = useState(false);
-    const [newTitle, setNewTitle] = useState('');
-    const [newApp, setNewApp] = useState('');
-    const usable = state.apps.filter((a) => a.manifest);
-    const slug = slugify(newTitle);
-    const taken = state.instances.some((i) => i.name === slug);
-
-    return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Typography variant="h6">Instances</Typography>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                 <Button
                     variant="contained"
                     size="small"
-                    disabled={usable.length === 0}
-                    onClick={() => {
-                        setNewApp(usable.length === 1 ? usable[0].id : '');
-                        setCreating(true);
-                    }}
+                    startIcon={<AddIcon />}
+                    disabled={busy !== null}
+                    onClick={() => setDialog({ kind: 'add' })}
                 >
                     Add instance
                 </Button>
+                <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<DownloadIcon />}
+                    disabled={busy !== null}
+                    onClick={() => setInstallOpen(true)}
+                >
+                    Install or update apps
+                </Button>
+                <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<InsightsIcon />}
+                    onClick={() => setDialog({ kind: 'activity' })}
+                >
+                    Activity
+                </Button>
+                <Button
+                    variant="outlined"
+                    size="small"
+                    startIcon={<SettingsIcon />}
+                    onClick={() => setDialog({ kind: 'options' })}
+                >
+                    Options
+                </Button>
             </Box>
+
             {state.instances.length === 0 && (
                 <Typography color="text.secondary">
-                    An instance is one configured copy of an app, with its own name, page and data. Install an app
-                    below, then add an instance of it.
+                    An instance is one configured copy of an app, with its own name, page and data. Add one to start;
+                    apps that are not installed yet can be installed from there.
                 </Typography>
             )}
             {state.instances.map((inst) => (
@@ -225,120 +260,188 @@ const InstancesSection: React.FC<{
                     key={inst.name}
                     inst={inst}
                     app={appsById.get(inst.appId)}
+                    defaultSchedule={state.defaultSchedule}
+                    usage={state.usage?.[inst.name]}
+                    busy={busy}
+                    playerUrl={playerUrl}
+                    command={command}
+                    onOpen={(kind) => setDialog({ kind, name: inst.name })}
+                />
+            ))}
+
+            <AddInstanceDialog
+                open={dialog?.kind === 'add'}
+                preset={dialog?.kind === 'add' ? dialog.appId : undefined}
+                state={state}
+                busy={busy}
+                command={command}
+                onClose={() => setDialog(null)}
+                onInstall={() => setInstallOpen(true)}
+                onAdded={(name) => setDialog({ kind: 'settings', name })}
+            />
+            <InstallDialog
+                open={installOpen}
+                state={state}
+                busy={busy}
+                command={command}
+                onClose={() => setInstallOpen(false)}
+                onAddInstance={(appId) => {
+                    setInstallOpen(false);
+                    setDialog({ kind: 'add', appId });
+                }}
+                onRemoveAll={() => setDialog({ kind: 'removeAll' })}
+                onUninstallAll={() => setDialog({ kind: 'uninstallAll' })}
+            />
+            <Dialog open={dialog?.kind === 'activity'} onClose={() => setDialog(null)} fullWidth maxWidth="md">
+                <DialogTitle>App activity</DialogTitle>
+                <DialogContent>
+                    <UsageSection state={state} appsById={appsById} busy={busy} command={command} />
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setDialog(null)}>Close</Button>
+                </DialogActions>
+            </Dialog>
+            <OptionsDialog
+                open={dialog?.kind === 'options'}
+                state={state}
+                busy={busy}
+                playerUrl={playerUrl}
+                command={command}
+                onClose={() => setDialog(null)}
+            />
+            {selected && dialog?.kind === 'settings' && (
+                <InstanceSettingsDialog
+                    inst={selected}
+                    app={appsById.get(selected.appId)}
                     state={state}
                     busy={busy}
                     playerUrl={playerUrl}
                     command={command}
+                    onClose={() => setDialog(null)}
+                    onRemove={() => setDialog({ kind: 'remove', name: selected.name })}
                 />
-            ))}
-
-            <Dialog open={creating} onClose={() => setCreating(false)} fullWidth maxWidth="xs">
-                <DialogTitle>Add an instance</DialogTitle>
-                <DialogContent>
-                    {/* The title's rule zeroes the content's top padding, so the padding sits on an inner box or the labels clip. */}
-                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
-                        <FormControl fullWidth size="small">
-                            <InputLabel id="apps-new-app">App</InputLabel>
-                            <Select
-                                labelId="apps-new-app"
-                                label="App"
-                                value={newApp}
-                                onChange={(e) => setNewApp(e.target.value)}
-                            >
-                                {usable.map((a) => (
-                                    <MenuItem key={a.id} value={a.id}>
-                                        {a.manifest!.icon ? `${a.manifest!.icon} ` : ''}
-                                        {a.manifest!.name} ({a.manifest!.version})
-                                    </MenuItem>
-                                ))}
-                            </Select>
-                        </FormControl>
-                        <TextField
-                            size="small"
-                            label="Name"
-                            value={newTitle}
-                            onChange={(e) => setNewTitle(e.target.value)}
-                            placeholder="Front Tree"
-                            helperText={
-                                slug
-                                    ? taken
-                                        ? `There is already an instance at /apps/${slug}/`
-                                        : `Visitors see this name. Its page will be /apps/${slug}/`
-                                    : 'Visitors see this name; the page address is made from it.'
-                            }
-                            error={taken}
-                            autoFocus
-                        />
-                    </Box>
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setCreating(false)}>Cancel</Button>
-                    <Button
-                        variant="contained"
-                        disabled={!newApp || !NAME_RE.test(slug) || taken}
-                        onClick={async () => {
-                            await command({ op: 'createInstance', name: slug, appId: newApp, title: newTitle.trim() });
-                            setCreating(false);
-                            setNewTitle('');
-                        }}
-                    >
-                        Add
-                    </Button>
-                </DialogActions>
-            </Dialog>
+            )}
+            {selected && dialog?.kind === 'remove' && (
+                <RemoveDialog inst={selected} command={command} onClose={() => setDialog(null)} />
+            )}
+            {dialog?.kind === 'removeAll' && (
+                <RemoveDialog count={state.instances.length} command={command} onClose={() => setDialog(null)} />
+            )}
+            {dialog?.kind === 'uninstallAll' && (
+                <Dialog open onClose={() => setDialog(null)}>
+                    <DialogTitle>Uninstall {plural(state.apps.length, 'app')}?</DialogTitle>
+                    <DialogContent>
+                        <Typography>
+                            Every app package is deleted from the show folder. Instances stay listed, marked not
+                            installed, and keep their settings and data, so installing the apps again brings them back.
+                        </Typography>
+                    </DialogContent>
+                    <DialogActions>
+                        <Button onClick={() => setDialog(null)}>Cancel</Button>
+                        <Button
+                            color="error"
+                            variant="contained"
+                            onClick={async () => {
+                                await command({ op: 'uninstallAll' });
+                                setDialog(null);
+                            }}
+                        >
+                            Uninstall all
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+            )}
         </Box>
     );
 };
 
+// -- instances ---------------------------------------------------------------------
+
 const InstanceRow: React.FC<{
     inst: AppInstanceStatus;
     app: InstalledApp | undefined;
-    state: AppsState;
+    defaultSchedule: CloudPollScheduleEntry[];
+    usage: AppUsage | undefined;
     busy: string | null;
     playerUrl: string;
     command: Command;
-}> = ({ inst, app, state, busy, playerUrl, command }) => {
-    const [open, setOpen] = useState(false);
-    const [confirmRemove, setConfirmRemove] = useState(false);
+    onOpen: (kind: 'settings' | 'remove') => void;
+}> = ({ inst, app, defaultSchedule, usage, busy, playerUrl, command, onOpen }) => {
     const manifest = app?.manifest;
-    const running = inst.state === 'running' || inst.state === 'starting';
-    const base = `${playerUrl}/apps/${encodeURIComponent(inst.name)}/`;
+    const status = describeState(inst, defaultSchedule);
+    const exposure = EXPOSURE[inst.exposure ?? 'public'];
 
     return (
-        <Paper variant="outlined" sx={{ p: 1.5 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                <Typography sx={{ fontWeight: 600 }}>
+        <Paper variant="outlined" sx={{ px: 1.5, py: 1 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                <Typography sx={{ fontWeight: 600, flex: 1, minWidth: 140, mr: 1 }}>
                     {manifest?.icon ? `${manifest.icon} ` : ''}
                     {inst.title ?? manifest?.name ?? inst.appId}
                 </Typography>
-                <Typography color="text.secondary" variant="body2">
-                    /apps/{inst.name}/
-                </Typography>
-                <Chip size="small" label={STATE_LABEL[inst.state] ?? inst.state} color={STATE_COLOR[inst.state]} />
-                {inst.restarts > 0 && <Chip size="small" variant="outlined" label={`${inst.restarts} restarts`} />}
-                <Box sx={{ flex: 1 }} />
-                <Tooltip title="Enabled: start when the show opens and the schedule allows">
-                    <Switch
-                        size="small"
-                        checked={inst.enabled}
-                        disabled={busy !== null || !manifest}
-                        onChange={(e) =>
-                            void command({ op: 'setInstance', name: inst.name, patch: { enabled: e.target.checked } })
-                        }
-                    />
+                <InstanceActions
+                    inst={inst}
+                    manifest={manifest}
+                    busy={busy}
+                    playerUrl={playerUrl}
+                    command={command}
+                    onSettings={() => onOpen('settings')}
+                    onRemove={() => onOpen('remove')}
+                />
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }}>
+                <Chip size="small" label={status.label} color={status.color} />
+                <Tooltip title={exposure.help}>
+                    <Chip size="small" variant="outlined" label={exposure.label} color={exposure.color} />
                 </Tooltip>
-                {running ? (
-                    <Tooltip title="Stop (and disable)">
-                        <IconButton
-                            size="small"
-                            disabled={busy !== null}
-                            onClick={() => void command({ op: 'stop', name: inst.name })}
-                        >
-                            <StopIcon />
-                        </IconButton>
-                    </Tooltip>
-                ) : (
-                    <Tooltip title="Start now (and enable)">
+                {inst.restarts > 0 && <Chip size="small" variant="outlined" label={`${inst.restarts} restarts`} />}
+                {usage?.lastActiveAt !== undefined && (
+                    <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
+                        last active {fmtAgo(usage.lastActiveAt)}
+                    </Typography>
+                )}
+            </Box>
+        </Paper>
+    );
+};
+
+/** The enabled switch and the buttons of one instance: on its row, and again at the top of its dialog. */
+const InstanceActions: React.FC<{
+    inst: AppInstanceStatus;
+    manifest: InstalledApp['manifest'];
+    busy: string | null;
+    playerUrl: string;
+    command: Command;
+    onSettings?: () => void;
+    onRemove: () => void;
+}> = ({ inst, manifest, busy, playerUrl, command, onSettings, onRemove }) => {
+    const up = inst.state === 'running' || inst.state === 'starting';
+    const base = `${playerUrl}/apps/${encodeURIComponent(inst.name)}/`;
+    const intent = inst.enabled && inst.available;
+    return (
+        <>
+            <Tooltip title="Enabled: run whenever the schedule allows">
+                <Switch
+                    size="small"
+                    checked={inst.enabled}
+                    disabled={busy !== null || !manifest}
+                    onChange={(e) =>
+                        void command({ op: 'setInstance', name: inst.name, patch: { enabled: e.target.checked } })
+                    }
+                />
+            </Tooltip>
+            {up ? (
+                <Tooltip title={intent ? 'Stop for now; the schedule starts it again next time' : 'Stop'}>
+                    <IconButton
+                        size="small"
+                        disabled={busy !== null}
+                        onClick={() => void command({ op: 'stop', name: inst.name })}
+                    >
+                        <StopIcon />
+                    </IconButton>
+                </Tooltip>
+            ) : (
+                <Tooltip title={intent ? 'Start' : 'Start for now, without enabling it'}>
+                    <span>
                         <IconButton
                             size="small"
                             disabled={busy !== null || !manifest}
@@ -346,43 +449,83 @@ const InstanceRow: React.FC<{
                         >
                             <PlayArrowIcon />
                         </IconButton>
-                    </Tooltip>
-                )}
-                <Tooltip title="Restart">
-                    <IconButton
-                        size="small"
-                        disabled={busy !== null || !running}
-                        onClick={() => void command({ op: 'restart', name: inst.name })}
-                    >
-                        <RefreshIcon />
+                    </span>
+                </Tooltip>
+            )}
+            {onSettings && (
+                <Tooltip title="Settings and log of this instance">
+                    <IconButton size="small" onClick={onSettings}>
+                        <SettingsIcon />
                     </IconButton>
                 </Tooltip>
-                {manifest?.config !== undefined && (
-                    <Tooltip title="Open the settings page of this instance">
-                        <IconButton size="small" component="a" href={`${base}config/`} target="_blank" rel="noopener">
-                            <SettingsIcon />
-                        </IconButton>
-                    </Tooltip>
-                )}
-                {manifest?.page !== undefined && (
-                    <Tooltip title="Open the visitors' page">
-                        <IconButton size="small" component="a" href={base} target="_blank" rel="noopener">
-                            <OpenInNewIcon />
-                        </IconButton>
-                    </Tooltip>
-                )}
-                <Tooltip title="Remove this instance">
-                    <IconButton size="small" disabled={busy !== null} onClick={() => setConfirmRemove(true)}>
-                        <DeleteIcon />
+            )}
+            {manifest?.config !== undefined && (
+                <Tooltip title="The app's own settings page">
+                    <IconButton size="small" component="a" href={`${base}config/`} target="_blank" rel="noopener">
+                        <TuneIcon />
                     </IconButton>
                 </Tooltip>
-                <IconButton size="small" onClick={() => setOpen((o) => !o)} aria-label="details">
-                    {open ? <ExpandLessIcon /> : <ExpandMoreIcon />}
+            )}
+            {manifest?.page !== undefined && (
+                <Tooltip title={up ? "The visitors' page" : 'The visitors\u2019 page, once the app is running'}>
+                    <span>
+                        <IconButton
+                            size="small"
+                            component="a"
+                            href={base}
+                            target="_blank"
+                            rel="noopener"
+                            disabled={!up}
+                        >
+                            <VisibilityIcon />
+                        </IconButton>
+                    </span>
+                </Tooltip>
+            )}
+            <Tooltip title="Remove this instance">
+                <IconButton size="small" disabled={busy !== null} onClick={onRemove}>
+                    <DeleteIcon />
                 </IconButton>
-            </Box>
-            <UsageLine usage={state.usage?.[inst.name]} />
-            <Collapse in={open}>
-                <Stack spacing={1} sx={{ mt: 1.5 }}>
+            </Tooltip>
+        </>
+    );
+};
+
+/** Everything about one instance that is not on its row. Changes are saved as each field is left. */
+const InstanceSettingsDialog: React.FC<{
+    inst: AppInstanceStatus;
+    app: InstalledApp | undefined;
+    state: AppsState;
+    busy: string | null;
+    playerUrl: string;
+    command: Command;
+    onClose: () => void;
+    onRemove: () => void;
+}> = ({ inst, app, state, busy, playerUrl, command, onClose, onRemove }) => {
+    const manifest = app?.manifest;
+    const exposure = inst.exposure ?? 'public';
+    return (
+        <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+            <DialogTitle>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                    <Box sx={{ flex: 1, minWidth: 140, mr: 1 }}>{inst.title ?? appLabel(manifest, inst.name)}</Box>
+                    <InstanceActions
+                        inst={inst}
+                        manifest={manifest}
+                        busy={busy}
+                        playerUrl={playerUrl}
+                        command={command}
+                        onRemove={onRemove}
+                    />
+                </Box>
+                <Typography variant="body2" color="text.secondary">
+                    {appLabel(manifest, inst.appId)}
+                    {manifest ? ` v${manifest.version} · ${manifest.runtime}` : ''} · /apps/{inst.name}/
+                </Typography>
+            </DialogTitle>
+            <DialogContent>
+                {/* The title's rule zeroes the content's top padding, so the padding sits on an inner box or the labels clip. */}
+                <Stack spacing={2} sx={{ pt: 1 }}>
                     {!manifest && (
                         <Alert severity="error">
                             The app <code>{inst.appId}</code> is not installed{app?.error ? `: ${app.error}` : ''}.
@@ -418,23 +561,55 @@ const InstanceRow: React.FC<{
                             }
                         }}
                     />
-                    <InstanceAvailability inst={inst} busy={busy} command={command} />
-                    <Typography variant="subtitle2">Event Rate Limit</Typography>
-                    <TextField
-                        size="small"
-                        type="number"
-                        label="Events per minute accepted"
-                        defaultValue={inst.eventsPerMinute ?? manifest?.events?.perMinute ?? 600}
-                        inputProps={{ min: 1, max: 6000 }}
-                        helperText="Event rate limiting may help protect your app from overload. When setting the event limit, consider actions taken by all users simultaneously, not just one."
-                        onBlur={(e) => {
-                            const n = Number(e.target.value);
-                            if (n !== (inst.eventsPerMinute ?? manifest?.events?.perMinute ?? 600)) {
-                                void command({ op: 'setInstance', name: inst.name, patch: { eventsPerMinute: n } });
+                    <Box>
+                        <Typography variant="subtitle2">Who can reach it</Typography>
+                        <RadioGroup
+                            value={exposure}
+                            onChange={(e) =>
+                                void command({
+                                    op: 'setInstance',
+                                    name: inst.name,
+                                    patch: { exposure: e.target.value as AppExposure },
+                                })
                             }
-                        }}
-                        sx={{ maxWidth: 260 }}
-                    />
+                        >
+                            {(Object.keys(EXPOSURE) as AppExposure[]).map((k) => (
+                                <FormControlLabel
+                                    key={k}
+                                    value={k}
+                                    control={<Radio size="small" />}
+                                    disabled={busy !== null}
+                                    label={
+                                        <span>
+                                            {EXPOSURE[k].label}{' '}
+                                            <Typography component="span" variant="body2" color="text.secondary">
+                                                {EXPOSURE[k].help}
+                                            </Typography>
+                                        </span>
+                                    }
+                                />
+                            ))}
+                        </RadioGroup>
+                    </Box>
+                    <InstanceAvailability inst={inst} busy={busy} command={command} />
+                    <Box>
+                        <Typography variant="subtitle2">Event rate limit</Typography>
+                        <TextField
+                            size="small"
+                            type="number"
+                            label="Events per minute accepted"
+                            defaultValue={inst.eventsPerMinute ?? manifest?.events?.perMinute ?? 600}
+                            inputProps={{ min: 1, max: 6000 }}
+                            helperText="Event rate limiting may help protect your app from overload. When setting the event limit, consider actions taken by all users simultaneously, not just one."
+                            onBlur={(e) => {
+                                const n = Number(e.target.value);
+                                if (n !== (inst.eventsPerMinute ?? manifest?.events?.perMinute ?? 600)) {
+                                    void command({ op: 'setInstance', name: inst.name, patch: { eventsPerMinute: n } });
+                                }
+                            }}
+                            sx={{ mt: 1, maxWidth: 260 }}
+                        />
+                    </Box>
                     {manifest?.inputs && manifest.inputs.length > 0 && (
                         <InstanceInputs
                             inst={inst}
@@ -445,41 +620,50 @@ const InstanceRow: React.FC<{
                             command={command}
                         />
                     )}
+                    <Divider />
+                    <UsageLine usage={state.usage?.[inst.name]} />
                     <Report inst={inst} />
                 </Stack>
-            </Collapse>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>Close</Button>
+            </DialogActions>
+        </Dialog>
+    );
+};
 
-            <Dialog open={confirmRemove} onClose={() => setConfirmRemove(false)}>
-                <DialogTitle>Remove {inst.title ?? inst.name}?</DialogTitle>
-                <DialogContent>
-                    <Typography>
-                        The instance stops and its settings are forgotten. Its stored data (scores, uploads) is deleted
-                        too unless you keep it.
-                    </Typography>
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setConfirmRemove(false)}>Cancel</Button>
-                    <Button
-                        onClick={async () => {
-                            await command({ op: 'removeInstance', name: inst.name, keepData: true });
-                            setConfirmRemove(false);
-                        }}
-                    >
-                        Remove, keep data
-                    </Button>
-                    <Button
-                        color="error"
-                        variant="contained"
-                        onClick={async () => {
-                            await command({ op: 'removeInstance', name: inst.name });
-                            setConfirmRemove(false);
-                        }}
-                    >
-                        Remove
-                    </Button>
-                </DialogActions>
-            </Dialog>
-        </Paper>
+/** Remove one instance, or with `count` instead of `inst`, every instance. */
+const RemoveDialog: React.FC<{
+    inst?: AppInstanceStatus;
+    count?: number;
+    command: Command;
+    onClose: () => void;
+}> = ({ inst, count = 0, command, onClose }) => {
+    const remove = async (keepData: boolean) => {
+        await command(
+            inst ? { op: 'removeInstance', name: inst.name, keepData } : { op: 'removeAllInstances', keepData },
+        );
+        onClose();
+    };
+    return (
+        <Dialog open onClose={onClose}>
+            <DialogTitle>Remove {inst ? (inst.title ?? inst.name) : plural(count, 'instance')}?</DialogTitle>
+            <DialogContent>
+                <Typography>
+                    {inst
+                        ? 'The instance stops and its settings are forgotten.'
+                        : 'They stop and their settings are forgotten.'}{' '}
+                    Stored data (scores, uploads) is deleted too unless you keep it.
+                </Typography>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>Cancel</Button>
+                <Button onClick={() => void remove(true)}>Remove, keep data</Button>
+                <Button color="error" variant="contained" onClick={() => void remove(false)}>
+                    Remove
+                </Button>
+            </DialogActions>
+        </Dialog>
     );
 };
 
@@ -495,6 +679,7 @@ const Report: React.FC<{ inst: AppInstanceStatus }> = ({ inst }) => {
                 <br />
                 Port: {r.port ?? '—'} · Started: {when(r.startedAt)} · First status: {when(r.firstStatusAt)}
                 {inst.pid ? ` · pid ${inst.pid}` : ''}
+                {inst.restarts > 0 ? ` · ${inst.restarts} restarts` : ''}
                 {r.lastExit ? <br /> : null}
                 {r.lastExit ? `Last exit: ${r.lastExit}` : ''}
             </Typography>
@@ -505,7 +690,7 @@ const Report: React.FC<{ inst: AppInstanceStatus }> = ({ inst }) => {
                     sx={{
                         mt: 1,
                         p: 1,
-                        maxHeight: 220,
+                        maxHeight: 320,
                         overflow: 'auto',
                         fontSize: 12,
                         fontFamily: 'monospace',
@@ -524,6 +709,679 @@ const Report: React.FC<{ inst: AppInstanceStatus }> = ({ inst }) => {
     );
 };
 
+// -- add an instance ------------------------------------------------------------------
+
+/** An app the picker offers: installed, or known from a catalog and installable right here. */
+interface AppChoice {
+    id: string;
+    label: string;
+    version: string;
+    description?: string;
+    installed: boolean;
+    /** Where it comes from; set for candidates only. */
+    source?: AppInstallSource;
+    origin: string;
+}
+
+const originOf = (s: AppInstallSource | undefined): string => {
+    switch (s?.kind) {
+        case 'contrib':
+            return s.branch ? `contributed app (${s.branch})` : 'contributed app';
+        case 'examples':
+            return 'bundled example';
+        case 'url':
+            return `from ${s.url}`;
+        case 'folder':
+            return `from ${s.path}`;
+        default:
+            return 'installed by hand';
+    }
+};
+
+/** Installed apps first, then whatever the catalogs offer that is not installed yet. */
+function appChoices(state: AppsState): AppChoice[] {
+    const out: AppChoice[] = [];
+    for (const a of state.apps) {
+        if (!a.manifest) continue;
+        out.push({
+            id: a.id,
+            label: appLabel(a.manifest, a.id),
+            version: a.manifest.version,
+            description: a.manifest.description,
+            installed: true,
+            origin: originOf(a.source),
+        });
+    }
+    const seen = new Set(out.map((c) => c.id));
+    for (const c of state.catalog ?? []) {
+        if (seen.has(c.id)) continue;
+        seen.add(c.id);
+        out.push({
+            id: c.id,
+            label: appLabel(c, c.id),
+            version: c.version,
+            description: c.description,
+            installed: false,
+            source: c.source,
+            origin: originOf(c.source),
+        });
+    }
+    return out.sort((a, b) => Number(b.installed) - Number(a.installed) || byName(a.label, b.label));
+}
+
+/** Ask the player for the contrib list once per card, the first time a dialog needs it. */
+function useContribCatalog(open: boolean, state: AppsState, command: Command): void {
+    const asked = useRef(false);
+    const have = (state.catalog ?? []).some((c) => c.source.kind === 'contrib');
+    useEffect(() => {
+        if (!open || have || asked.current) return;
+        asked.current = true;
+        void command({ op: 'catalog', source: { kind: 'contrib' } }, 'catalog');
+    }, [open, have, command]);
+}
+
+const AddInstanceDialog: React.FC<{
+    open: boolean;
+    /** The app to start with, when opened from the install list. */
+    preset?: string;
+    state: AppsState;
+    busy: string | null;
+    command: Command;
+    onClose: () => void;
+    onInstall: () => void;
+    onAdded: (name: string) => void;
+}> = ({ open, preset, state, busy, command, onClose, onInstall, onAdded }) => {
+    const [title, setTitle] = useState('');
+    const [appId, setAppId] = useState<string | null>(null);
+    useContribCatalog(open, state, command);
+    const choices = useMemo(() => appChoices(state), [state]);
+    const choice = choices.find((c) => c.id === appId) ?? null;
+    const slug = slugify(title);
+    const taken = state.instances.some((i) => i.name === slug);
+
+    useEffect(() => {
+        if (!open) return;
+        setTitle('');
+        const installed = choices.filter((c) => c.installed);
+        setAppId(preset ?? (installed.length === 1 ? installed[0].id : null));
+        // Only when the dialog opens; the list changing later must not reset a pick.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, preset]);
+
+    return (
+        <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+            <DialogTitle>Add an instance</DialogTitle>
+            <DialogContent>
+                {/* The title's rule zeroes the content's top padding, so the padding sits on an inner box or the labels clip. */}
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
+                    <Autocomplete
+                        size="small"
+                        options={choices}
+                        value={choice}
+                        onChange={(_, v) => setAppId(v?.id ?? null)}
+                        groupBy={(c) => (c.installed ? 'Installed' : 'Not installed')}
+                        getOptionLabel={(c) => c.label}
+                        isOptionEqualToValue={(a, b) => a.id === b.id}
+                        filterOptions={(opts, { inputValue }) => {
+                            const q = inputValue.trim().toLowerCase();
+                            if (!q) return opts;
+                            return opts.filter((c) =>
+                                `${c.label} ${c.id} ${c.description ?? ''} ${c.origin}`.toLowerCase().includes(q),
+                            );
+                        }}
+                        renderOption={(props, c) => (
+                            <li {...props} key={c.id}>
+                                <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span>
+                                        {c.label}{' '}
+                                        <Typography component="span" variant="caption" color="text.secondary">
+                                            v{c.version} · {c.origin}
+                                        </Typography>
+                                    </span>
+                                    {c.description && (
+                                        <Typography variant="caption" color="text.secondary">
+                                            {c.description}
+                                        </Typography>
+                                    )}
+                                </Box>
+                            </li>
+                        )}
+                        renderInput={(params) => (
+                            <TextField
+                                {...params}
+                                label="App"
+                                placeholder="Search installed apps, examples and contributed apps"
+                                autoFocus
+                            />
+                        )}
+                    />
+                    {busy === 'catalog' && (
+                        <Typography variant="caption" color="text.secondary">
+                            Fetching the list of contributed apps…
+                        </Typography>
+                    )}
+                    {choice && !choice.installed && (
+                        <Alert
+                            severity="info"
+                            action={
+                                <Button
+                                    size="small"
+                                    disabled={busy !== null}
+                                    startIcon={
+                                        busy === `install:${choice.id}` ? (
+                                            <CircularProgress size={14} />
+                                        ) : (
+                                            <DownloadIcon />
+                                        )
+                                    }
+                                    onClick={() =>
+                                        void command(
+                                            { op: 'install', source: choice.source!, only: [choice.id] },
+                                            `install:${choice.id}`,
+                                        )
+                                    }
+                                >
+                                    Install
+                                </Button>
+                            }
+                        >
+                            {choice.label} is not installed yet.
+                        </Alert>
+                    )}
+                    <TextField
+                        size="small"
+                        label="Name"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="Front Tree"
+                        helperText={
+                            slug
+                                ? taken
+                                    ? `There is already an instance at /apps/${slug}/`
+                                    : `Visitors see this name. Its page will be /apps/${slug}/`
+                                : 'Visitors see this name; the page address is made from it.'
+                        }
+                        error={taken}
+                    />
+                </Box>
+            </DialogContent>
+            <DialogActions>
+                <Button startIcon={<DownloadIcon />} onClick={onInstall} sx={{ mr: 'auto' }}>
+                    Install or update apps
+                </Button>
+                <Button onClick={onClose}>Cancel</Button>
+                <Button
+                    variant="contained"
+                    disabled={!choice?.installed || !NAME_RE.test(slug) || taken || busy !== null}
+                    onClick={async () => {
+                        await command({ op: 'createInstance', name: slug, appId: choice!.id, title: title.trim() });
+                        onAdded(slug);
+                    }}
+                >
+                    Add
+                </Button>
+            </DialogActions>
+        </Dialog>
+    );
+};
+
+// -- install or update apps ----------------------------------------------------------
+
+/** One app in the install list: a package on this player, or one a source offers. */
+const AppCard: React.FC<{
+    title: string;
+    meta: string;
+    description?: string;
+    error?: string;
+    children: React.ReactNode;
+}> = ({ title, meta, description, error, children }) => (
+    <Paper variant="outlined" sx={{ px: 1.5, py: 1, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+            <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+            {description && (
+                <Typography variant="body2" color="text.secondary">
+                    {description}
+                </Typography>
+            )}
+            <Typography variant="caption" color="text.secondary">
+                {meta}
+            </Typography>
+            {error && (
+                <Typography variant="body2" color="error">
+                    {error}
+                </Typography>
+            )}
+        </Box>
+        {children}
+    </Paper>
+);
+
+/** A labeled way to install, with its controls to the right. */
+const SourceRow: React.FC<{ title: string; text: React.ReactNode; children: React.ReactNode }> = ({
+    title,
+    text,
+    children,
+}) => (
+    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Box sx={{ flex: 1, minWidth: 220 }}>
+            <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+            <Typography variant="body2" color="text.secondary">
+                {text}
+            </Typography>
+        </Box>
+        {children}
+    </Box>
+);
+
+const InstallDialog: React.FC<{
+    open: boolean;
+    state: AppsState;
+    busy: string | null;
+    command: Command;
+    onClose: () => void;
+    onAddInstance: (appId: string) => void;
+    onRemoveAll: () => void;
+    onUninstallAll: () => void;
+}> = ({ open, state, busy, command, onClose, onAddInstance, onRemoveAll, onUninstallAll }) => {
+    const [query, setQuery] = useState('');
+    const [branch, setBranch] = useState('');
+    const [folder, setFolder] = useState('');
+    const [url, setUrl] = useState('');
+    useContribCatalog(open, state, command);
+    const canBrowse = typeof window !== 'undefined' && typeof window.electronAPI?.selectDirectory === 'function';
+    const install = (source: AppInstallSource, label: string, only?: string[]) =>
+        void command({ op: 'install', source, only }, label);
+    const spin = (label: string, icon: React.ReactNode) => (busy === label ? <CircularProgress size={14} /> : icon);
+    const urlOk = /^https:\/\/\S+/i.test(url.trim());
+    const contrib: AppInstallSource = { kind: 'contrib', branch: branch.trim() || undefined };
+    const catalog = state.catalog ?? [];
+    const newer = (id: string, version: string) => catalog.find((c) => c.id === id && c.version !== version);
+
+    const q = query.trim().toLowerCase();
+    const fits = (text: string) => !q || text.toLowerCase().includes(q);
+    const installed = state.apps.filter((a) =>
+        fits(`${appLabel(a.manifest, a.id)} ${a.id} ${a.manifest?.description ?? ''}`),
+    );
+    const seen = new Set(state.apps.map((a) => a.id));
+    const candidates = catalog
+        .filter((c) => !seen.has(c.id) && fits(`${appLabel(c, c.id)} ${c.id} ${c.description ?? ''}`))
+        .sort((a, b) => byName(a.name, b.name));
+
+    return (
+        <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+            <DialogTitle>Install or update apps</DialogTitle>
+            <DialogContent>
+                <Stack spacing={1.5} sx={{ pt: 1 }}>
+                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                        <TextField
+                            size="small"
+                            fullWidth
+                            placeholder="Search apps"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            InputProps={{
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
+                            }}
+                        />
+                        <Tooltip title="Re-read the apps folder and fetch the contributed list again">
+                            <span>
+                                <IconButton
+                                    size="small"
+                                    disabled={busy !== null}
+                                    onClick={async () => {
+                                        await command({ op: 'rescan' });
+                                        await command({ op: 'catalog', source: contrib }, 'catalog');
+                                    }}
+                                >
+                                    <RefreshIcon />
+                                </IconButton>
+                            </span>
+                        </Tooltip>
+                    </Box>
+                    {busy === 'catalog' && (
+                        <Typography variant="caption" color="text.secondary">
+                            Fetching the list of contributed apps…
+                        </Typography>
+                    )}
+
+                    {installed.length === 0 && candidates.length === 0 && (
+                        <Typography color="text.secondary" variant="body2">
+                            {q
+                                ? 'Nothing matches.'
+                                : 'No apps yet. Apps are small programs that run next to the player: games on a matrix, messages from visitors’ phones, props they can light up.'}
+                        </Typography>
+                    )}
+                    {installed.map((a) => {
+                        const avail = a.manifest && newer(a.id, a.manifest.version);
+                        return (
+                            <AppCard
+                                key={a.id}
+                                title={appLabel(a.manifest, a.id)}
+                                description={a.manifest?.description}
+                                meta={`Installed${a.manifest ? ` v${a.manifest.version} · ${a.manifest.runtime}` : ''} · ${originOf(a.source)}${avail ? ` · v${avail.version} available` : ''}`}
+                                error={a.error}
+                            >
+                                {a.manifest && (
+                                    <Button
+                                        size="small"
+                                        startIcon={<AddIcon />}
+                                        disabled={busy !== null}
+                                        onClick={() => onAddInstance(a.id)}
+                                    >
+                                        Add instance
+                                    </Button>
+                                )}
+                                {a.source && (
+                                    <Tooltip title="Stop its instances, fetch the package again from where it came, start them again">
+                                        <span>
+                                            <Button
+                                                size="small"
+                                                startIcon={spin(`update:${a.id}`, <UpdateIcon />)}
+                                                disabled={busy !== null}
+                                                onClick={() =>
+                                                    void command({ op: 'update', appId: a.id }, `update:${a.id}`)
+                                                }
+                                            >
+                                                Update
+                                            </Button>
+                                        </span>
+                                    </Tooltip>
+                                )}
+                                <Tooltip title="Uninstall the package. Its instances stay listed until you remove them.">
+                                    <span>
+                                        <IconButton
+                                            size="small"
+                                            disabled={busy !== null}
+                                            onClick={() => void command({ op: 'uninstall', appId: a.id })}
+                                        >
+                                            <DeleteIcon />
+                                        </IconButton>
+                                    </span>
+                                </Tooltip>
+                            </AppCard>
+                        );
+                    })}
+                    {candidates.map((c) => (
+                        <AppCard
+                            key={c.id}
+                            title={appLabel(c, c.id)}
+                            description={c.description}
+                            meta={`Not installed · v${c.version} · ${c.runtime} · ${originOf(c.source)}`}
+                        >
+                            <Button
+                                size="small"
+                                startIcon={spin(`install:${c.id}`, <DownloadIcon />)}
+                                disabled={busy !== null}
+                                onClick={() => install(c.source, `install:${c.id}`, [c.id])}
+                            >
+                                Install
+                            </Button>
+                        </AppCard>
+                    ))}
+
+                    <Divider sx={{ pt: 0.5 }}>Sources</Divider>
+                    <Typography variant="body2" color="text.secondary">
+                        Installing an app that is already installed replaces it: its instances are stopped, the package
+                        is swapped, and they start again. Apps run with the player's own permissions, so install only
+                        what you trust.
+                    </Typography>
+                    <SourceRow
+                        title="Example apps"
+                        text={
+                            state.hasExamples
+                                ? 'The samples that ship with the player: games and small demos of the overlay, scene, audio and input APIs.'
+                                : 'This player has no bundled examples.'
+                        }
+                    >
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={spin('install:examples', <DownloadIcon />)}
+                            disabled={busy !== null || !state.hasExamples}
+                            onClick={() => install({ kind: 'examples' }, 'install:examples')}
+                        >
+                            Install or update all
+                        </Button>
+                    </SourceRow>
+                    <SourceRow
+                        title="Contributed apps"
+                        text={
+                            <>
+                                Apps shared by other show owners, fetched from the{' '}
+                                <a
+                                    href="https://github.com/ezpixelplayer/ezplayer-contrib"
+                                    target="_blank"
+                                    rel="noopener"
+                                >
+                                    ezplayer-contrib
+                                </a>{' '}
+                                repository. Leave the branch blank for the released ones.
+                            </>
+                        }
+                    >
+                        <TextField
+                            size="small"
+                            label="Branch"
+                            placeholder="main"
+                            value={branch}
+                            onChange={(e) => setBranch(e.target.value)}
+                            sx={{ width: 140 }}
+                        />
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={spin('install:contrib', <DownloadIcon />)}
+                            disabled={busy !== null}
+                            onClick={() => install(contrib, 'install:contrib')}
+                        >
+                            Install or update all
+                        </Button>
+                    </SourceRow>
+                    <SourceRow
+                        title="A folder on the player computer"
+                        text={
+                            <>
+                                A folder holding an <code>ezapp.json</code>. The player copies it into the show folder.
+                            </>
+                        }
+                    >
+                        <TextField
+                            size="small"
+                            sx={{ flex: 1, minWidth: 200 }}
+                            label="Folder"
+                            value={folder}
+                            onChange={(e) => setFolder(e.target.value)}
+                            placeholder={canBrowse ? 'Browse, or type a path' : 'A path on the player computer'}
+                        />
+                        {canBrowse && (
+                            <IconButton
+                                size="small"
+                                disabled={busy !== null}
+                                aria-label="browse"
+                                onClick={async () => {
+                                    const picked = await window.electronAPI!.selectDirectory({
+                                        title: 'Pick the app folder',
+                                    });
+                                    if (picked?.[0]) setFolder(picked[0]);
+                                }}
+                            >
+                                <FolderOpenIcon />
+                            </IconButton>
+                        )}
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={spin('install:folder', <DownloadIcon />)}
+                            disabled={busy !== null || folder.trim() === ''}
+                            onClick={() => install({ kind: 'folder', path: folder.trim() }, 'install:folder')}
+                        >
+                            Install
+                        </Button>
+                    </SourceRow>
+                    <SourceRow
+                        title="A GitHub repository or .tar.gz link"
+                        text={
+                            <>
+                                A repository address (a <code>/tree/branch</code> link picks that branch) or a direct
+                                archive link. Every app found in it is installed.
+                            </>
+                        }
+                    >
+                        <TextField
+                            size="small"
+                            sx={{ flex: 1, minWidth: 200 }}
+                            label="https://github.com/owner/repo"
+                            value={url}
+                            onChange={(e) => setUrl(e.target.value)}
+                            error={url.trim() !== '' && !urlOk}
+                        />
+                        <Button
+                            variant="outlined"
+                            size="small"
+                            startIcon={spin('install:url', <DownloadIcon />)}
+                            disabled={busy !== null || !urlOk}
+                            onClick={() => install({ kind: 'url', url: url.trim() }, 'install:url')}
+                        >
+                            Install
+                        </Button>
+                    </SourceRow>
+
+                    <Divider sx={{ pt: 0.5 }}>Clean up</Divider>
+                    <SourceRow
+                        title="Start over"
+                        text="Remove every instance, or delete every app package. Each asks first."
+                    >
+                        <Button
+                            size="small"
+                            color="error"
+                            disabled={busy !== null || state.instances.length === 0}
+                            onClick={onRemoveAll}
+                        >
+                            Remove all instances
+                        </Button>
+                        <Button
+                            size="small"
+                            color="error"
+                            disabled={busy !== null || state.apps.length === 0}
+                            onClick={onUninstallAll}
+                        >
+                            Uninstall all apps
+                        </Button>
+                    </SourceRow>
+                </Stack>
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose}>Close</Button>
+            </DialogActions>
+        </Dialog>
+    );
+};
+
+// -- options ------------------------------------------------------------------------
+
+const OptionsDialog: React.FC<{
+    open: boolean;
+    state: AppsState;
+    busy: string | null;
+    playerUrl: string;
+    command: Command;
+    onClose: () => void;
+}> = ({ open, state, busy, playerUrl, command, onClose }) => (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+        <DialogTitle>App options</DialogTitle>
+        <DialogContent>
+            <Stack spacing={1.5} sx={{ pt: 1 }}>
+                <SectionCard title="Defaults for apps">
+                    <DefaultsSection state={state} busy={busy} command={command} />
+                </SectionCard>
+                <SectionCard title="Availability schedule">
+                    <AvailabilitySection state={state} busy={busy} command={command} />
+                </SectionCard>
+                <SectionCard title="Inputs">
+                    <InputsSection state={state} busy={busy} playerUrl={playerUrl} command={command} />
+                </SectionCard>
+                <SectionCard title="Runtimes">
+                    <RuntimeSection state={state} busy={busy} command={command} />
+                </SectionCard>
+            </Stack>
+        </DialogContent>
+        <DialogActions>
+            <Button onClick={onClose}>Close</Button>
+        </DialogActions>
+    </Dialog>
+);
+
+/** What every app assumes unless its own settings say otherwise; apps read these from the player. */
+const DefaultsSection: React.FC<{ state: AppsState; busy: string | null; command: Command }> = ({
+    state,
+    busy,
+    command,
+}) => {
+    const d = state.defaults;
+    const set = (patch: Partial<AppDefaults>) => void command({ op: 'setDefaults', defaults: patch });
+    return (
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <Typography color="text.secondary" variant="body2">
+                Apps read these from the player instead of asking for them one app at a time.
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+                <FormControl size="small" sx={{ minWidth: 180 }}>
+                    <InputLabel id="apps-fps">Frame rate</InputLabel>
+                    <Select
+                        labelId="apps-fps"
+                        label="Frame rate"
+                        value={APP_FPS_CHOICES.includes(d.fps) ? d.fps : 'other'}
+                        disabled={busy !== null}
+                        onChange={(e) => {
+                            if (e.target.value !== 'other') set({ fps: Number(e.target.value) });
+                        }}
+                    >
+                        {APP_FPS_CHOICES.map((n) => (
+                            <MenuItem key={n} value={n}>
+                                {n} fps
+                            </MenuItem>
+                        ))}
+                        {!APP_FPS_CHOICES.includes(d.fps) && <MenuItem value="other">{d.fps} fps</MenuItem>}
+                    </Select>
+                </FormControl>
+                <TextField
+                    size="small"
+                    type="number"
+                    label="Idle minutes"
+                    defaultValue={d.idleMinutes}
+                    inputProps={{ min: 0, max: 1440 }}
+                    disabled={busy !== null}
+                    helperText="Give the display back after this long without visitors; 0 keeps it."
+                    onBlur={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n !== d.idleMinutes) set({ idleMinutes: n });
+                    }}
+                    sx={{ width: 200 }}
+                />
+            </Box>
+            <Typography color="text.secondary" variant="caption">
+                20 and 40 fps line up with most sequences. Apps get these as EZP_FPS and EZP_IDLE_MINUTES when they
+                start, and the live values from /api/ezp/apps/defaults.
+            </Typography>
+        </Box>
+    );
+};
+
+const APP_FPS_CHOICES = [10, 20, 25, 30, 40, 50, 60];
+
+const SectionCard: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+    <Paper variant="outlined" sx={{ p: 1.5 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+            {title}
+        </Typography>
+        {children}
+    </Paper>
+);
+
 // -- availability -------------------------------------------------------------------
 
 /** The default time windows every instance follows unless it has its own. */
@@ -533,10 +1391,9 @@ const AvailabilitySection: React.FC<{ state: AppsState; busy: string | null; com
     command,
 }) => (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Typography variant="h6">Default Availability Schedule</Typography>
         <Typography color="text.secondary" variant="body2">
             When enabled instances run. Outside these time windows an instance is stopped and the show page does not
-            list it. Each instance follows this schedule unless it has its own.
+            list it. Each instance follows this schedule unless it has its own, set in its settings.
         </Typography>
         <WindowListEditor
             schedule={state.defaultSchedule}
@@ -559,12 +1416,12 @@ const InstanceAvailability: React.FC<{ inst: AppInstanceStatus; busy: string | n
         void command({ op: 'setInstance', name: inst.name, patch: { schedule } });
     return (
         <Box>
-            <Typography variant="subtitle2">Availability Schedule</Typography>
+            <Typography variant="subtitle2">Availability schedule</Typography>
             <RadioGroup row value={own ? 'own' : 'default'} onChange={(e) => set(e.target.value === 'own' ? [] : null)}>
                 <FormControlLabel
                     value="default"
                     control={<Radio size="small" />}
-                    label="Default (below)"
+                    label="The default schedule (under Options)"
                     disabled={busy !== null}
                 />
                 <FormControlLabel
@@ -583,235 +1440,6 @@ const InstanceAvailability: React.FC<{ inst: AppInstanceStatus; busy: string | n
                     onChange={set}
                 />
             )}
-        </Box>
-    );
-};
-
-// -- installed apps ----------------------------------------------------------------
-
-function describeSource(app: InstalledApp): string | undefined {
-    switch (app.source?.kind) {
-        case 'contrib':
-            return 'from ezplayer-contrib';
-        case 'url':
-            return `from ${app.source.url}`;
-        case 'folder':
-            return `from ${app.source.path}`;
-        case 'examples':
-            return 'bundled example';
-        default:
-            return undefined;
-    }
-}
-
-const InstalledAppsSection: React.FC<{ state: AppsState; busy: string | null; command: Command }> = ({
-    state,
-    busy,
-    command,
-}) => (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Typography variant="h6">Installed apps</Typography>
-            <Tooltip title="Re-read the apps folder">
-                <IconButton size="small" disabled={busy !== null} onClick={() => void command({ op: 'rescan' })}>
-                    <RefreshIcon />
-                </IconButton>
-            </Tooltip>
-        </Box>
-        {state.apps.length === 0 && (
-            <Typography color="text.secondary">
-                No apps yet. Apps are small programs that run next to the player: games on a matrix, messages from
-                visitors' phones, props they can light up. Add some below.
-            </Typography>
-        )}
-        {state.apps.map((a) => (
-            <Paper
-                key={a.id}
-                variant="outlined"
-                sx={{ p: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}
-            >
-                <Box sx={{ flex: 1, minWidth: 200 }}>
-                    <Typography sx={{ fontWeight: 600 }}>
-                        {a.manifest?.icon ? `${a.manifest.icon} ` : ''}
-                        {a.manifest?.name ?? a.id}
-                        {a.manifest && (
-                            <Typography component="span" variant="body2" color="text.secondary">
-                                {' '}
-                                {a.manifest.version} · {a.manifest.runtime}
-                            </Typography>
-                        )}
-                    </Typography>
-                    {a.manifest?.description && (
-                        <Typography variant="body2" color="text.secondary">
-                            {a.manifest.description}
-                        </Typography>
-                    )}
-                    {describeSource(a) && (
-                        <Typography variant="body2" color="text.secondary" sx={{ fontSize: 12 }}>
-                            {describeSource(a)}
-                        </Typography>
-                    )}
-                    {a.error && (
-                        <Typography variant="body2" color="error">
-                            {a.error}
-                        </Typography>
-                    )}
-                </Box>
-                {a.source && (
-                    <Tooltip title="Stop its instances, fetch the package again from where it came, start them again">
-                        <span>
-                            <Button
-                                size="small"
-                                startIcon={busy === `update:${a.id}` ? <CircularProgress size={14} /> : <UpdateIcon />}
-                                disabled={busy !== null}
-                                onClick={() => void command({ op: 'update', appId: a.id }, `update:${a.id}`)}
-                            >
-                                Update
-                            </Button>
-                        </span>
-                    </Tooltip>
-                )}
-                <Tooltip title="Uninstall the package. Its instances stay listed until you remove them.">
-                    <IconButton
-                        size="small"
-                        disabled={busy !== null}
-                        onClick={() => void command({ op: 'uninstall', appId: a.id })}
-                    >
-                        <DeleteIcon />
-                    </IconButton>
-                </Tooltip>
-            </Paper>
-        ))}
-    </Box>
-);
-
-// -- add apps -------------------------------------------------------------------------
-
-const AddAppsSection: React.FC<{ state: AppsState; busy: string | null; command: Command }> = ({
-    state,
-    busy,
-    command,
-}) => {
-    const [folder, setFolder] = useState('');
-    const [url, setUrl] = useState('');
-    const canBrowse = typeof window !== 'undefined' && typeof window.electronAPI?.selectDirectory === 'function';
-    const install = (source: AppInstallSource, label: string) => void command({ op: 'install', source }, label);
-    const spinner = (label: string) => (busy === label ? <CircularProgress size={14} /> : <DownloadIcon />);
-    const urlOk = /^https:\/\/\S+/i.test(url.trim());
-
-    return (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Typography variant="h6">Add apps</Typography>
-            <Stack spacing={1.5}>
-                <Paper
-                    variant="outlined"
-                    sx={{ p: 1.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}
-                >
-                    <Box sx={{ flex: 1, minWidth: 220 }}>
-                        <Typography sx={{ fontWeight: 600 }}>Example apps</Typography>
-                        <Typography variant="body2" color="text.secondary">
-                            {state.hasExamples
-                                ? 'The samples that ship with the player: Tetris on a matrix, and small demos of the overlay, scene and audio APIs.'
-                                : 'This player has no bundled examples.'}
-                        </Typography>
-                    </Box>
-                    <Button
-                        variant="outlined"
-                        startIcon={spinner('install:examples')}
-                        disabled={busy !== null || !state.hasExamples}
-                        onClick={() => install({ kind: 'examples' }, 'install:examples')}
-                    >
-                        Install all examples
-                    </Button>
-                </Paper>
-
-                <Paper
-                    variant="outlined"
-                    sx={{ p: 1.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}
-                >
-                    <Box sx={{ flex: 1, minWidth: 220 }}>
-                        <Typography sx={{ fontWeight: 600 }}>ezplayer-contrib</Typography>
-                        <Typography variant="body2" color="text.secondary">
-                            Apps shared by other show owners, fetched from the contrib repository. Update later with the
-                            Update button on each app.
-                        </Typography>
-                    </Box>
-                    <Button
-                        variant="outlined"
-                        startIcon={spinner('install:contrib')}
-                        disabled={busy !== null}
-                        onClick={() => install({ kind: 'contrib' }, 'install:contrib')}
-                    >
-                        Install from contrib
-                    </Button>
-                </Paper>
-
-                <Paper variant="outlined" sx={{ p: 1.5 }}>
-                    <Typography sx={{ fontWeight: 600 }}>A folder on the player computer</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        A folder holding an <code>ezapp.json</code>. The player copies it into the show folder.
-                    </Typography>
-                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <TextField
-                            size="small"
-                            sx={{ flex: 1, minWidth: 240 }}
-                            label="Folder"
-                            value={folder}
-                            onChange={(e) => setFolder(e.target.value)}
-                            placeholder={canBrowse ? 'Browse, or type a path' : 'A path on the player computer'}
-                        />
-                        {canBrowse && (
-                            <Button
-                                variant="outlined"
-                                startIcon={<FolderOpenIcon />}
-                                disabled={busy !== null}
-                                onClick={async () => {
-                                    const picked = await window.electronAPI!.selectDirectory({
-                                        title: 'Pick the app folder',
-                                    });
-                                    if (picked?.[0]) setFolder(picked[0]);
-                                }}
-                            >
-                                Browse
-                            </Button>
-                        )}
-                        <Button
-                            variant="outlined"
-                            startIcon={spinner('install:folder')}
-                            disabled={busy !== null || folder.trim() === ''}
-                            onClick={() => install({ kind: 'folder', path: folder.trim() }, 'install:folder')}
-                        >
-                            Install
-                        </Button>
-                    </Box>
-                </Paper>
-
-                <Paper variant="outlined" sx={{ p: 1.5 }}>
-                    <Typography sx={{ fontWeight: 600 }}>A GitHub repository or .tar.gz link</Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        Paste the repository address (a <code>/tree/branch</code> link picks that branch) or a direct
-                        archive link. Every app found in it is installed, and Update fetches it again later.
-                    </Typography>
-                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <TextField
-                            size="small"
-                            sx={{ flex: 1, minWidth: 240 }}
-                            label="https://github.com/owner/repo"
-                            value={url}
-                            onChange={(e) => setUrl(e.target.value)}
-                            error={url.trim() !== '' && !urlOk}
-                        />
-                        <Button
-                            variant="outlined"
-                            startIcon={spinner('install:url')}
-                            disabled={busy !== null || !urlOk}
-                            onClick={() => install({ kind: 'url', url: url.trim() }, 'install:url')}
-                        >
-                            Install
-                        </Button>
-                    </Box>
-                </Paper>
-            </Stack>
         </Box>
     );
 };
@@ -846,7 +1474,7 @@ const UsageLine: React.FC<{ usage: AppUsage | undefined }> = ({ usage }) => {
     if (!usage || (usage.runs === 0 && usage.requests === 0 && usage.sent === 0)) return null;
     const share = usage.runMs > 0 ? Math.round((100 * usage.activeMs) / usage.runMs) : 0;
     return (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+        <Typography variant="body2" color="text.secondary">
             Ran {fmtDuration(usage.runMs)} over {plural(usage.runs, 'start')} · active {fmtDuration(usage.activeMs)} (
             {share}%) · {plural(usage.requests, 'visitor request')}, {plural(usage.events, 'event')} received
             {usage.sent > 0 ? `, ${plural(usage.sent, 'input')} sent` : ''}
@@ -875,12 +1503,11 @@ const UsageSection: React.FC<{
         const out: UsageRow[] = [];
         for (const [instance, u] of Object.entries(state.usage ?? {})) {
             const inst = state.instances.find((i) => i.name === instance);
-            const m = appsById.get(u.appId)?.manifest;
             out.push({
                 ...u,
                 instance,
                 name: inst?.title ?? instance,
-                app: m ? `${m.icon ? `${m.icon} ` : ''}${m.name}` : u.appId,
+                app: appLabel(appsById.get(u.appId)?.manifest, u.appId),
                 removed: !inst,
             });
         }
@@ -891,8 +1518,10 @@ const UsageSection: React.FC<{
 
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <Typography variant="h6">App activity</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography color="text.secondary" variant="body2">
+                    Counted by the player for every instance, removed ones included.
+                </Typography>
                 {rows.length > 0 &&
                     (confirm ? (
                         <Box sx={{ display: 'flex', gap: 1 }}>
@@ -1001,7 +1630,7 @@ interface FeedOption {
     key: string;
 }
 
-/** On an instance card: what drives each input the app declares, with a picker for one more feed. */
+/** In an instance's settings: what drives each input the app declares, with a picker for one more feed. */
 const InstanceInputs: React.FC<{
     inst: AppInstanceStatus;
     inputs: AppInputDecl[];
@@ -1015,7 +1644,7 @@ const InstanceInputs: React.FC<{
     const save = (next: AppInputMapping[]) => void command({ op: 'setInputMappings', mappings: next });
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Typography variant="subtitle2">Show inputs</Typography>
+            <Typography variant="subtitle2">Inputs</Typography>
             <Typography color="text.secondary" variant="body2">
                 Some apps allow inputs from other apps or external sources (sent to <code>{inputsUrl(playerUrl)}</code>
                 ). This app accepts the following events:
@@ -1129,12 +1758,11 @@ const InputsSection: React.FC<{ state: AppsState; busy: string | null; playerUrl
 
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Typography variant="h6">Show input events received recently</Typography>
             <Typography color="text.secondary" variant="body2">
                 Recent input events received (posted to <code>{inputsUrl(playerUrl)}</code>) are listed below. This
                 should help in diagnosing whether EZPlayer is receiving your input events. Once input events have been
-                received, you can map them to one or more target apps. (You can also configure inputs on each app's
-                configuration card.)
+                received, you can map them to one or more target apps. (You can also wire inputs in each instance's
+                settings.)
             </Typography>
             {recent.length === 0 && (
                 <Typography color="text.secondary" variant="body2">
@@ -1241,7 +1869,6 @@ const RuntimeSection: React.FC<{ state: AppsState; busy: string | null; command:
     };
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Typography variant="h6">Runtimes</Typography>
             <Typography color="text.secondary" variant="body2">
                 JavaScript apps run with the player's own Node. Python apps need Python 3 on this computer; the player
                 finds one on the PATH unless you point it at a particular one. A path is saved only after it answers as
