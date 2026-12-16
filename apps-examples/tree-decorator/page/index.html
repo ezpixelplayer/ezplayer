@@ -202,9 +202,14 @@
     game = s;
     if (regrid) { W = s.grid.width; H = s.grid.height; layout(); }
     if (selected !== null && !s.decorations.some(function (d) { return d.id === selected; })) selected = null;
+    // Statuses arrive often (heartbeats, other visitors); only a change in what is drawn is worth a render.
+    var key = JSON.stringify([s.phase, s.treeColor, s.starColor, s.decorations, s.max, s.grid, s.message, selected]);
+    if (key === shown) return;
+    shown = key;
     renderControls();
     renderTree();
   }
+  var shown = '';
   // A change is sent to the app as an event; the app answers by publishing its new status.
   function send(msg) {
     if (app) app.send(msg).catch(function (e) { $('banner').textContent = 'Could not send: ' + e.message; $('banner').className = 'alert'; });
@@ -227,27 +232,26 @@
     renderControls();
   }
 
-  function swatches(container, list, current, onPick) {
-    container.replaceChildren();
-    list.forEach(function (c) {
+  // The dock's buttons are made once and only marked afterwards: a rebuild under a finger loses the tap.
+  function buttons(container, list, cls, label, key) {
+    list.forEach(function (o) {
       var b = document.createElement('button');
-      b.className = 'swatch' + (c === current ? ' on' : '');
-      b.style.background = c;
-      b.setAttribute('aria-label', c);
-      b.onclick = function () { onPick(c); };
+      b.className = cls;
+      b.dataset.v = o[0];
+      label(b, o);
+      b.onclick = function () { var patch = {}; patch[key] = o[0]; change(patch); };
       container.appendChild(b);
     });
   }
-
-  function segment(container, list, current, onPick) {
-    container.replaceChildren();
-    list.forEach(function (o) {
-      var b = document.createElement('button');
-      b.className = o[0] === current ? 'on' : '';
-      b.textContent = o[1];
-      b.onclick = function () { onPick(o[0]); };
-      container.appendChild(b);
-    });
+  function mark(container, value) {
+    var kids = container.children;
+    for (var k = 0; k < kids.length; k++) kids[k].classList.toggle('on', kids[k].dataset.v === value);
+  }
+  function buildControls() {
+    buttons($('colors'), COLORS.map(function (c) { return [c]; }), 'swatch', function (b, o) { b.style.background = o[0]; b.setAttribute('aria-label', o[0]); }, 'color');
+    buttons($('shapes'), SHAPES, 'shape', function (b, o) { b.innerHTML = '<b>' + o[1] + '</b>' + o[2]; }, 'shape');
+    buttons($('sizes'), SIZES, '', function (b, o) { b.textContent = o[1]; }, 'size');
+    buttons($('glows'), GLOWS, '', function (b, o) { b.textContent = o[1]; }, 'glow');
   }
 
   function renderControls() {
@@ -255,19 +259,11 @@
     $('dock').className = selected !== null ? 'editing' : '';
     $('done').style.display = selected !== null ? '' : 'none';
     $('tile').innerHTML = svgOf(pick);
-    swatches($('colors'), COLORS, pick.color, function (c) { change({ color: c }); });
+    mark($('colors'), pick.color);
+    mark($('shapes'), pick.shape);
+    mark($('sizes'), pick.size);
+    mark($('glows'), pick.glow);
     renderPalette();
-    var shapes = $('shapes');
-    shapes.replaceChildren();
-    SHAPES.forEach(function (s) {
-      var b = document.createElement('button');
-      b.className = 'shape' + (pick.shape === s[0] ? ' on' : '');
-      b.innerHTML = '<b>' + s[1] + '</b>' + s[2];
-      b.onclick = function () { change({ shape: s[0] }); };
-      shapes.appendChild(b);
-    });
-    segment($('sizes'), SIZES, pick.size, function (v) { change({ size: v }); });
-    segment($('glows'), GLOWS, pick.glow, function (v) { change({ glow: v }); });
   }
 
   // ---- Contextual color palettes: the selected prop or the star on the left, the tree on the right ----
@@ -443,8 +439,23 @@
     drawPixels();
     drawTopper();
     if (dragging) return;
-    layer.replaceChildren();
+    var keep = {};
     game.decorations.forEach(function (d) {
+      var key = JSON.stringify([d, d.id === selected, unit]);
+      var g = nodes[d.id];
+      if (g && g._key === key) { g._d = d; keep[d.id] = g; return; }
+      g = makeDeco(d);
+      g._key = key; g._d = d;
+      if (nodes[d.id]) layer.replaceChild(g, nodes[d.id]); else layer.appendChild(g);
+      keep[d.id] = g;
+    });
+    for (var id in nodes) if (!keep[id]) layer.removeChild(nodes[id]);
+    nodes = keep;
+    renderPalette();
+    renderBanner();
+  }
+  var nodes = {}; // the drawn decorations by id
+  function makeDeco(d) {
       var r = radius(d.size), v = toView(d.x, d.y);
       var touch = Math.max(r, 16 / unit); // a finger-sized target whatever the model's resolution
       var g = document.createElementNS(NS, 'g');
@@ -468,21 +479,22 @@
       x.innerHTML = '<circle r="11" fill="#d62839" stroke="#fff" stroke-width="1.5"/><path d="M-4 -4L4 4M4 -4L-4 4" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>';
       x.addEventListener('pointerdown', function (e) {
         e.stopPropagation(); e.preventDefault();
-        if (selected === d.id) selected = null;
+        var id = g._d.id;
+        if (selected === id) selected = null;
         // Gone at once; the player is told in the background.
-        removed[d.id] = true;
-        game.decorations = game.decorations.filter(function (o) { return o.id !== d.id; });
+        removed[id] = true;
+        game.decorations = game.decorations.filter(function (o) { return o.id !== id; });
         ignoreUp = true;
         setTimeout(function () { ignoreUp = false; }, 400);
         renderControls();
         renderTree();
-        send({ type: 'remove', id: d.id });
+        send({ type: 'remove', id: id });
       });
       g.appendChild(body); g.appendChild(ring); g.appendChild(hit); g.appendChild(x);
-      g.addEventListener('pointerdown', function (e) { startMove(e, g, d); });
-      layer.appendChild(g);
-    });
-    renderPalette();
+      g.addEventListener('pointerdown', function (e) { startMove(e, g, g._d); });
+      return g;
+  }
+  function renderBanner() {
     var n = game.decorations.length;
     var b = $('banner');
     b.className = game.phase === 'off' ? 'alert' : '';
@@ -576,6 +588,7 @@
     if (confirm('Remove every decoration and reset the tree and star colors?')) { selected = null; send({ type: 'clear' }); renderControls(); }
   };
 
+  buildControls();
   layout();
   renderControls();
   renderTree();

@@ -213,13 +213,10 @@ async function step(now) {
         decorations: tree.decorations,
         max: tree.max,
         grid: { width: grid.width, height: grid.height, shape: tree.shape },
-        // The library rate-limits status, so the live meters can simply go out every frame.
+        // No per-frame numbers here: every status change makes the pages re-render.
         audio: {
             state: !c.audio.on ? 'off' : audio.state === 'off' ? 'connecting' : audio.state,
             hearing: audio.hearing,
-            throb: Math.round(drives.throb * 100) / 100,
-            sparkle: Math.round(drives.sparkle * 100) / 100,
-            shake: Math.round(drives.shake * 100) / 100,
         },
         message: !on
             ? settings.error || NOT_SET_UP

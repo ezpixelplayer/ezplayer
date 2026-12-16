@@ -26,8 +26,6 @@
   td, th { padding: 6px 4px; text-align: left; font-size: 14px; vertical-align: middle; }
   th { color: var(--dim); font-weight: 500; }
   td label { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px 0 0; color: var(--text); font-size: 13px; }
-  .meter { width: 100%; min-width: 60px; height: 4px; background: var(--panel); border-radius: 2px; overflow: hidden; }
-  .meter i { display: block; height: 100%; width: 0; background: var(--dim); transition: width .1s linear; }
   .ana { margin-top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 6px; }
   #analysis { display: block; width: 100%; height: 110px; }
   .anaLabels { display: grid; grid-template-columns: 2fr 4fr 2fr 1fr 1fr; gap: 4px; text-align: center; font-size: 12px; color: var(--text); margin-top: 4px; }
@@ -68,22 +66,19 @@
   <div class="hint" id="anaNote">Connecting to the audio analysis...</div>
 </div>
 <table>
-  <thead><tr><th>Effect</th><th>Follows</th><th>On</th><th style="width:22%">App drive</th></tr></thead>
+  <thead><tr><th>Effect</th><th>Follows</th><th>On</th></tr></thead>
   <tbody id="audioRows">
     <tr><td>Shake<br><span class="hint">decorations vibrate</span></td><td>Lows</td>
-      <td><label><input type="checkbox" id="shake"> decorations</label></td>
-      <td><div class="meter"><i id="shakeMeter"></i></div></td></tr>
+      <td><label><input type="checkbox" id="shake"> decorations</label></td></tr>
     <tr><td>Throb<br><span class="hint">brightness pulses</span></td><td>Mids</td>
-      <td><label><input type="checkbox" id="throbTree"> tree</label><label><input type="checkbox" id="throbStar"> star</label><label><input type="checkbox" id="throbDecorations"> decorations</label></td>
-      <td><div class="meter"><i id="throbMeter"></i></div></td></tr>
+      <td><label><input type="checkbox" id="throbTree"> tree</label><label><input type="checkbox" id="throbStar"> star</label><label><input type="checkbox" id="throbDecorations"> decorations</label></td></tr>
     <tr><td>Sparkle<br><span class="hint">white pixel noise</span></td><td>Highs</td>
-      <td><label><input type="checkbox" id="sparkleTree"> tree</label><label><input type="checkbox" id="sparkleStar"> star</label></td>
-      <td><div class="meter"><i id="sparkleMeter"></i></div></td></tr>
+      <td><label><input type="checkbox" id="sparkleTree"> tree</label><label><input type="checkbox" id="sparkleStar"> star</label></td></tr>
     <tr><td>Flash<br><span class="hint">star lights up</span></td><td>Beats</td>
-      <td><label><input type="checkbox" id="flash"> star</label></td><td></td></tr>
+      <td><label><input type="checkbox" id="flash"> star</label></td></tr>
   </tbody>
 </table>
-<p class="hint" id="audioNote">The bars are the player's analysis as it plays; the thin markers are the smoothed drives the app is using right now (only while the tree is lit with audio on).</p>
+<p class="hint" id="audioNote">The bars are the player's analysis as it plays, whether or not the effects are on.</p>
 <p class="hint" id="defaults">Frame rate and idle time come from the player (Apps &rarr; Options).</p>
 <div class="row">
   <button id="save">Save</button>
@@ -104,7 +99,6 @@
       : { connecting: 'waiting for audio', unavailable: 'audio needs Node 22' }[a.state];
     el('stat').textContent = ({ off: 'Not set up', lit: 'Live', resting: 'Idle' })[s.phase] + ' · ' + n + ' decoration' + (n === 1 ? '' : 's')
       + (s.grid ? ' · ' + s.grid.width + ' × ' + s.grid.height : '') + (audio ? ' · ' + audio : '');
-    for (const k of ['throb', 'sparkle', 'shake']) el(k + 'Meter').style.width = Math.round(100 * Math.min(1, Math.max(0, Number(a[k]) || 0))) + '%';
   }
   // The saved audio settings with the defaults filled in; an old `audio: true` is "on, defaults".
   function audioOf(a) {
