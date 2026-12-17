@@ -44,6 +44,7 @@ import {
 import { convertXmlCoordinatesToModel3D } from '../../services/model3dLoader';
 import type { Model3DData, ModelMetadata, SelectionState, ViewObject, LayoutSettings } from '../../types/model3d';
 import type { LayoutGroupInfo, MhFixtureInfo, ViewpointInfo } from 'xllayoutcalcs';
+import { filterModelDataByLayoutGroup, filterModelDataToDefault } from './layoutGroupFilter';
 import { viewpointToCameraState } from './viewpointCamera';
 import { GetNodeResult, LatestFrameRingBuffer } from '@ezplayer/ezplayer-core';
 import { useFrameServerUrl } from '../../hooks/useFrameServerUrl';
@@ -70,29 +71,6 @@ interface PreviewSelectionOption {
     value: PreviewSelectionValue;
     label: string;
     groupName?: string;
-}
-
-/**
- * Restrict a Model3DData to the models whose metadata reports `layoutGroup === groupName`.
- * When `groupName` is null, returns the input unchanged.
- */
-function filterModelDataByLayoutGroup(data: Model3DData | null, groupName: string | null): Model3DData | null {
-    if (!data || !groupName) return data;
-    const groupModels = new Set<string>(
-        (data.metadata?.models ?? []).filter((m) => m.layoutGroup === groupName).map((m) => m.name),
-    );
-    const filteredPoints = data.points.filter((p) => {
-        const name = p.metadata?.modelName;
-        return Boolean(name && groupModels.has(name));
-    });
-    const filteredModels = (data.metadata?.models ?? []).filter((m) => groupModels.has(m.name));
-    return {
-        ...data,
-        points: filteredPoints,
-        metadata: data.metadata
-            ? { ...data.metadata, totalModels: filteredModels.length, models: filteredModels }
-            : data.metadata,
-    };
 }
 
 export interface Preview3DProps {
@@ -161,6 +139,8 @@ export interface Preview3DProps {
     selectedModelName?: string | null;
     /** Reports the selected model (null when cleared) on user-driven changes. */
     onSelectedModelChange?: (modelName: string | null) => void;
+    /** Start on "All Models" every time, leaving the saved preview choice (which other screens may share) alone. */
+    openOnAllModels?: boolean;
 }
 
 /**
@@ -195,6 +175,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     selectableModels = false,
     selectedModelName: hostSelectedModelName,
     onSelectedModelChange,
+    openOnAllModels = false,
 }) => {
     const theme = useTheme();
     const preferOrbitControls = useOrbitPreference();
@@ -270,7 +251,8 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     // updated on mode switches to preserve position when toggling 3D↔2D).
     const [cameraState2D, setCameraState2D] = useState<CameraState2D | null>(null);
     const [cameraState3D, setCameraState3D] = useState<CameraState3D | null>(null);
-    const [previewSelection, setPreviewSelection] = useState<PreviewSelectionValue>('default');
+    const initialSelection: PreviewSelectionValue = openOnAllModels ? 'all' : 'default';
+    const [previewSelection, setPreviewSelection] = useState<PreviewSelectionValue>(initialSelection);
     const [shouldAutoFit, setShouldAutoFit] = useState(false);
     const [cameraStateLoaded, setCameraStateLoaded] = useState(false);
     const [viewStateBySelection, setViewStateBySelection] = useState<Record<string, SelectionViewState>>({});
@@ -316,15 +298,16 @@ export const Preview3D: React.FC<Preview3DProps> = ({
         [layoutSettings.layoutGroups, activeLayoutGroupName],
     );
 
-    const filteredModelData = React.useMemo(
-        () => filterModelDataByLayoutGroup(modelData, activeLayoutGroupName),
-        [modelData, activeLayoutGroupName],
+    const isDefaultPreview = previewSelection === 'default';
+    const filterToPreview = useCallback(
+        (data: Model3DData | null) =>
+            isDefaultPreview
+                ? filterModelDataToDefault(data, layoutSettings.modelGroups)
+                : filterModelDataByLayoutGroup(data, activeLayoutGroupName, layoutSettings.modelGroups),
+        [isDefaultPreview, activeLayoutGroupName, layoutSettings.modelGroups],
     );
-
-    const filteredModelData2D = React.useMemo(
-        () => filterModelDataByLayoutGroup(modelData2D, activeLayoutGroupName),
-        [modelData2D, activeLayoutGroupName],
-    );
+    const filteredModelData = React.useMemo(() => filterToPreview(modelData), [filterToPreview, modelData]);
+    const filteredModelData2D = React.useMemo(() => filterToPreview(modelData2D), [filterToPreview, modelData2D]);
 
     const effectiveLayoutSettings = React.useMemo<LayoutSettings>(() => {
         if (!activeLayoutGroup) return layoutSettings;
@@ -342,7 +325,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
     const renderedModelData = filteredModelData;
     const renderedModelData2D = (filteredModelData2D ?? filteredModelData) as Model3DData;
 
-    // If the currently-selected preview doesn't exist in the options, fall back to 'default'.
+    // If the currently-selected preview doesn't exist in the options, fall back to the initial one.
     // Guarded on `layoutGroups !== undefined` so we don't reset before the settings have loaded
     // (otherwise a saved `group:Foo` selection would be clobbered during mount).
     useEffect(() => {
@@ -350,9 +333,9 @@ export const Preview3D: React.FC<Preview3DProps> = ({
         if (pendingRestoreRef.current) return;
         const hasSelection = layoutGroupOptions.some((opt) => opt.value === previewSelection);
         if (!hasSelection) {
-            setPreviewSelection('default');
+            setPreviewSelection(initialSelection);
         }
-    }, [layoutGroupOptions, previewSelection, layoutSettings.layoutGroups]);
+    }, [layoutGroupOptions, previewSelection, layoutSettings.layoutGroups, initialSelection]);
 
     // Restore a saved group selection once the layoutGroups have actually loaded and contain it.
     // If the group was deleted from the show, we leave previewSelection at 'default'.
@@ -416,7 +399,9 @@ export const Preview3D: React.FC<Preview3DProps> = ({
                 // can be applied immediately; 'group:*' values require layoutGroups to be loaded first
                 // (handled by a separate effect via pendingRestoreRef).
                 const savedSelection: PreviewSelectionValue =
-                    typeof parsed.previewSelection === 'string' ? parsed.previewSelection : 'default';
+                    !openOnAllModels && typeof parsed.previewSelection === 'string'
+                        ? parsed.previewSelection
+                        : initialSelection;
                 const restoreViewState = parsedViewStateBySelection[savedSelection];
 
                 if (savedSelection === 'default' || savedSelection === 'all') {
@@ -440,7 +425,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({
             console.error('[Preview3D] Failed to load preview settings:', err);
             setCameraStateLoaded(true);
         }
-    }, [previewSettingsStorageKey]);
+    }, [previewSettingsStorageKey, openOnAllModels, initialSelection]);
 
     // Expanded mode: Esc exits.
     useEffect(() => {
@@ -477,12 +462,16 @@ export const Preview3D: React.FC<Preview3DProps> = ({
             if (raw) existing = JSON.parse(raw);
             localStorage.setItem(
                 previewSettingsStorageKey,
-                JSON.stringify({ ...existing, previewSelection, viewStateBySelection }),
+                JSON.stringify({
+                    ...existing,
+                    ...(openOnAllModels ? {} : { previewSelection }),
+                    viewStateBySelection,
+                }),
             );
         } catch (err) {
             console.error('[Preview3D] Failed to persist preview selection state:', err);
         }
-    }, [previewSelection, viewStateBySelection, cameraStateLoaded, previewSettingsStorageKey]);
+    }, [previewSelection, viewStateBySelection, cameraStateLoaded, previewSettingsStorageKey, openOnAllModels]);
 
     // Live view-state capture for share links.
     useEffect(() => {
