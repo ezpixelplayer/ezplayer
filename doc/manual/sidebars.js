@@ -29,6 +29,12 @@ const sidebars = {
         },
         {
             type: 'category',
+            label: 'Apps Guides',
+            collapsed: false,
+            items: ['guides/add-an-app', 'guides/apps-from-the-cloud'],
+        },
+        {
+            type: 'category',
             label: 'Using The Cloud',
             collapsed: true,
             items: [

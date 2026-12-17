@@ -5,108 +5,102 @@ title: Getting Started (Cloud)
 
 # Getting Started (Cloud)
 
-Get your EZRGB show playing in just a few minutes.
+This page takes you from a fresh install to a show that plays on a schedule. It is for people who set up
+their show on [EZRGB](https://ezrgb.com).
 
-This version of "Getting Started" is for people who set up their shows in the [EZRGB Cloud](https://ezrgb.com).
+If you build your show in xLights and keep a show folder on the player computer,
+[start here instead](./getting-started-local.md).
 
-If you set up your show with xLights and have a show folder on the player machine, [start here instead](./getting-started-local.md).
+## What you need
 
-## Before you start
+- EZPlayer installed (Windows, macOS or Linux). Download it from the [releases page](https://ezrgb.com/ezplayer).
+- An EZRGB account.
+- A folder on the player computer for your **show folder**. An empty folder is fine for a new show. This is
+  where your layout, sequences and music are kept.
+- Your controllers on the network. You can skip this for now and come back later.
 
-You'll need:
+## 1. Connect the player to your account
 
-- EZPlayer installed (Windows, macOS, or Linux). See [releases](https://ezrgb.com/ezplayer).
-- A location for your **show folder** — permanent storage for your layout,
-  sequences, and audio (an empty folder is fine for a new cloud-managed show).
-- Eventually you will need your controllers reachable on the network, with lights wired up, but you can skip this at first.
+1. Start EZPlayer. On first launch, choose **Connect to EZRGB Cloud**.
+2. Pick the **show folder**.
+3. A registration screen appears with a web address and a QR code. Open the address (or scan the code
+   with your phone) and sign in to EZRGB to claim the player.
 
-## 1. Point EZPlayer at your show folder
+Once EZRGB confirms, EZPlayer downloads your layout and opens the main screen. The player now also
+appears under **EZPlayer** in your EZRGB account.
 
-On first launch, choose **Connect to EZRGB Cloud**.
-![Cloud Registration Choice Screen](/img/FirstRunWithCloud.png)
+## 2. Check that it's connected
 
-Choose a **show folder** for this install.
+Click **Cloud** in the left menu. The top card should say **Cloud connected**.
 
-When the registration screen appears, click the URL to sign in to EZRGB and
-register your player, or scan the QR code with another device to complete
-registration.
+![Cloud screen](/img/cloud-screen.png)
 
-![Cloud Registration Screen](/img/FirstRunCloudReg.png)
+The chip next to it says who owns your layout:
 
-When EZRGB confirms the claim, EZPlayer downloads your layout and opens the main
-app. Your player also appears under **EZPlayer** on your EZRGB account — use
-**Manage Player** there later for remote control over the internet.
+- **Cloud master**: your layout and sequences come from EZRGB.
+- **xLights master**: your show folder owns the layout, and the cloud supplies sequences.
 
-## 2. Wait for content
+Changed something on the website and don't want to wait? Click **Sync Layout + Content** (or **Sync
+Content Now** for an xLights master show). Sequences show up under **Songs** once they've downloaded.
+The Cloud screen lists each one with its download status further down.
 
-Open the **Cloud** screen and watch your content download. You should see
-**Cloud connected** with a **Cloud master** chip. Use **Sync Layout + Content**
-if you just changed something on EZRGB and do not want to wait for the next
-automatic poll.
+:::tip
+A card saying **sequences need music proof** means the cloud won't send audio until it knows you own the
+song. Click **Scan my music**. Only a fingerprint of the file is sent, never the audio. If you don't have
+the song yet, put the file in your media folder and scan again.
+:::
 
-## 3. Play it
+## 3. Play a song
 
-![Play on jukebox](/img/jukebox.png)
+Click **Jukebox** in the left menu. Pick a song and click **Play**, or **Queue** to line up several.
 
-Use the **Jukebox** to queue sequences and let them run. Want to see it before
-it hits the real lights? The **Show View** screen renders the show on screen as it plays.
+Want to see it before it reaches the real lights? **Show View** draws the show on screen while it plays.
 
-## 4. Build a playlist
+## 4. Make a playlist
 
-![Playlists](/img/playlists.png)
+Schedules play playlists, not single songs, so you need at least one.
 
-![Create playlist](/img/create-playlist.png)
+1. Click **Playlists**, then **Create Playlist**.
+2. Give it a name.
+3. Drag songs from the list on the left into the playlist on the right.
+4. Save.
 
-Open **Playlists** and click **Create Playlist**. Drag songs from the list on
-the left into your playlist on the right, set a name, and save. Schedules play
-playlists — not individual songs — so group your sequences into at least one
-playlist before you set show times.
-
-You can also create and edit playlists from EZRGB via **Manage Player** while
-your player is online.
-
-See [Playlists](./playlists.md) for sorting, tags, and cloning.
+You can also do this from the website with **Manage Player** while your player is online. More about
+sorting and tags is in [Playlists](./playlists.md).
 
 ## 5. Schedule the show
 
-![Schedule](/img/schedule-calendar.png)
+1. Click **Schedule**.
+2. Click the day you want.
+3. Choose a playlist and the start and end times. Add a date range, looping or shuffle if you want them.
+4. Save.
 
-Open the **Schedule** screen to set when your show runs. Click a date to add a schedule.
-Choose a playlist, a time window, a date range (if desired), loop, shuffle, and other options.
-
-Once a schedule entry's start time arrives, EZPlayer runs it on its own.
-
-For more on recurring schedules and intro/outro playlists see
-[Simple Schedules](./simple-schedules.md). For background layers, priorities, runtime
-behavior, and previewing a schedule, see
+When the start time arrives, EZPlayer runs the schedule on its own. Recurring shows, intro and outro
+playlists, and background layers are covered in [Simple Schedules](./simple-schedules.md) and
 [Complex Schedules](../advanced/complex-schedules/overview.md).
 
-## 6. Drive it from your phone, tablet, or other computers
+## 6. Control it from your phone
 
-**On the show network** — EZPlayer serves a **LAN UI**: open the player's
-address from any phone or laptop on the same network. The default port is 3000;
-confirm under **Show Status → HTTP Listener Status**. See
-[Local Web Interface](./local-web-interface.md).
+**At home or at the show.** Open the player's address in a phone or laptop browser on the same network,
+like `http://<player address>:3000`. Port 3000 is the default. You can check it on **Show Status**, under
+**HTTP Listener Status**. This is the **LAN UI**. More in [Local Web Interface](./local-web-interface.md).
 
-**Over the internet** — on [EZRGB](https://ezrgb.com), open your account →
-**EZPlayer** → **Manage Player** for the full remote player UI (playlists,
-schedule, playback, and more). Prefer a new browser tab. The **Remote Control
-Link** on the **Cloud** screen opens the same UI; see
-[Remote Control Link](../cloud/status-control-ui.md#remote-control-link) before
-sharing it.
+**From anywhere.** On [EZRGB](https://ezrgb.com), open your account, then **EZPlayer**, then
+**Manage Player**. It opens the full player in your browser. The **Remote Control Link** on the Cloud
+screen opens the same thing.
 
-## 7. Use cloud features
+:::warning
+Anyone who has the Remote Control Link can control your player without signing in. Don't share it
+with visitors. See [Remote Control Link](../cloud/status-control-ui.md#remote-control-link).
+:::
 
-Go to [EZRGB](https://ezrgb.com) to submit a new layout, get more songs,
-manage the show remotely, or set up show details and a viewer page. Details:
-[Registering](../cloud/registering.md),
-[Cloud Status / Control UI](../cloud/status-control-ui.md),
-[Getting Sequences](../cloud/getting-sequences.md),
-[Full Cloud Control](../cloud/full-cloud-control.md), and
-[Setting Up a Viewer Page](../cloud/viewer-page.md).
+## 7. Next steps
 
-## Where to next
+- **Add a game or interactive app for your visitors:** [Add an app to your show](../guides/add-an-app.md)
+- **Let people play from outside your Wi-Fi:** [Let visitors use an app over the internet](../guides/apps-from-the-cloud.md)
+- **Give visitors a show page with what's playing and a request line:** [Setting Up a Viewer Page](../cloud/viewer-page.md)
+- **Get more songs:** [Getting Sequences](../cloud/getting-sequences.md)
+- **Everything the Cloud screen can do:** [Cloud Status / Control UI](../cloud/status-control-ui.md)
 
-- [Songs](../basics/songs.md), [Playlists](../basics/playlists.md), and [Schedules](../basics/simple-schedules.md) - How to set up songs, playlists, and schedules.
-- [Player](../basics/player-screen.md), [Jukebox](../basics/jukebox.md), and [Show View](../basics/preview.md) - How to control and see your show.
-- [Web UI](../basics/local-web-interface.md) - How to control the show over your local network
+For the basics of each screen, see [Songs](./songs.md), [Player](./player-screen.md), [Jukebox](./jukebox.md)
+and [Show View](./preview.md).

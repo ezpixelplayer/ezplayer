@@ -10,8 +10,14 @@ Requires EZPlayer 0.7 or later.
 :::
 
 The **Apps** tile is where you install, configure, start and stop the [apps](../../advanced/apps.md)
-that run next to the player. These pages are a screen-by-screen reference. For what apps are, how
-schedules and inputs work, and how to write one, see the [Apps](../../advanced/apps.md) feature page.
+that run next to the player.
+
+**New to apps?** Follow [Add an app to your show](../../guides/add-an-app.md), then
+[Let visitors use an app over the internet](../../guides/apps-from-the-cloud.md). The pages in this section
+are a screen-by-screen reference. For how schedules and inputs work, and how to write an app, see the
+[Apps](../../advanced/apps.md) feature page.
+
+![The Apps window](/img/apps-list.png)
 
 | Page | Covers |
 | --- | --- |
