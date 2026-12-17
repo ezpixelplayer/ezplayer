@@ -6,6 +6,7 @@ import {
     GetNodeResult,
     type ImageInfo,
     type LayoutGroupInfo,
+    type ModelGroupInfo,
     type MhFixtureInfo,
     type ViewpointsResult,
 } from 'xllayoutcalcs';
@@ -52,6 +53,8 @@ export interface LayoutSettings {
     /** xLights LayoutMode3D: true = 3D layout, false = 2D, absent = unspecified. */
     layoutMode3D?: boolean;
     layoutGroups?: LayoutGroupInfo[];
+    /** Model groups as listed in the layout; a preview also shows the members of its groups. */
+    modelGroups?: ModelGroupInfo[];
     viewpoints?: ViewpointsResult;
     /** The xLights Ruler view object, when the layout has one: what a world unit measures. */
     ruler?: LayoutRuler;
