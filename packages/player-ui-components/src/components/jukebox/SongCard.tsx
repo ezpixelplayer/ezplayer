@@ -1,4 +1,4 @@
-import { FC, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Typography, Button, Card, useTheme, useMediaQuery } from '@mui/material';
 import { Box } from '../box/Box';
 import { MusicNote } from '@mui/icons-material';
@@ -31,7 +31,16 @@ interface SongCardProps {
     buttons: SongCardButton[];
 }
 
-export const SongCard: FC<SongCardProps> = ({ id, title, artist, vendor, artwork, localImagePath, buttons }) => {
+/** Memoized: the jukebox mounts hundreds of these, and a card changes only when its own song or playing state does. */
+export const SongCard = memo(function SongCard({
+    id,
+    title,
+    artist,
+    vendor,
+    artwork,
+    localImagePath,
+    buttons,
+}: SongCardProps) {
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
@@ -71,6 +80,8 @@ export const SongCard: FC<SongCardProps> = ({ id, title, artist, vendor, artwork
                         key={imageKey} // Force re-render when image changes
                         src={imageUrl}
                         alt={`${title} artwork`}
+                        loading="lazy"
+                        decoding="async"
                         style={{
                             position: 'absolute',
                             top: 0,
@@ -177,4 +188,4 @@ export const SongCard: FC<SongCardProps> = ({ id, title, artist, vendor, artwork
             </Box>
         </Card>
     );
-};
+});

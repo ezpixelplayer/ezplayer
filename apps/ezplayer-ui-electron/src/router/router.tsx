@@ -11,6 +11,7 @@ import {
     JukeboxScreen,
     JukeboxFullScreen,
     JukeboxSettings,
+    JUKEBOX_SETTINGS_SECTION_KEY,
     PlayerCloudRegistrationDialog,
     PlayerScreen,
     PlayerSettings,
@@ -102,7 +103,7 @@ const ElectronSettingsPage = () => {
             content: <ViewerSettings />,
         },
         {
-            key: 'jukebox',
+            key: JUKEBOX_SETTINGS_SECTION_KEY,
             label: 'Jukebox',
             icon: <LibraryMusicIcon sx={{ fontSize: 56 }} />,
             content: <JukeboxSettings />,
