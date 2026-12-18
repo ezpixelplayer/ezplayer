@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import lockfile from 'proper-lockfile';
 import { holdShowFolder, type ShowFolderHold } from './showfolder-hold.js';
 import { readShowFolderLock, showFolderLockPath } from './showfolder-lock.js';
 
@@ -12,20 +11,17 @@ const FAST = { staleMs: 2_000, updateMs: 1_000, retryMs: 200 };
 let showFolder: string;
 let lockDir: string;
 let holds: ShowFolderHold[];
-let intruder: (() => Promise<void>) | undefined;
 
 beforeEach(async () => {
     showFolder = await fs.mkdtemp(path.join(os.tmpdir(), 'ezp-hold-'));
     lockDir = `${showFolderLockPath(showFolder)}.lock`;
     holds = [];
-    intruder = undefined;
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 afterEach(async () => {
     for (const hold of holds) await hold.release().catch(() => undefined);
-    await intruder?.().catch(() => undefined);
     vi.restoreAllMocks();
     await fs.rm(showFolder, { recursive: true, force: true });
 });
@@ -42,14 +38,18 @@ const exists = (p: string) =>
         () => false,
     );
 
-/** Stand in for a second player: take the lock the way one would. */
+/**
+ * Stand in for a second player holding the lock. Its lock directory carries a
+ * timestamp this process never wrote and that does not go stale during a test.
+ * A second lock taken in this process would not do: taken in the same
+ * millisecond as the first it gets the same timestamp, and the first holder
+ * then cannot tell the lock changed hands.
+ */
 async function takeOver() {
     await fs.rm(lockDir, { recursive: true, force: true });
-    intruder = await lockfile.lock(showFolderLockPath(showFolder), {
-        realpath: false,
-        stale: FAST.staleMs,
-        update: FAST.updateMs,
-    });
+    await fs.mkdir(lockDir);
+    const fresh = new Date(Date.now() + 60_000);
+    await fs.utimes(lockDir, fresh, fresh);
 }
 
 describe('holding the show folder', () => {
