@@ -1,7 +1,7 @@
 /**
  * Types for 3D model data structure
  */
-import type { ImageInfo, LayoutGroupInfo, ViewpointsResult } from 'xllayoutcalcs';
+import type { ImageInfo, LayoutGroupInfo, ModelGroupInfo, ViewpointsResult } from 'xllayoutcalcs';
 
 export interface ModelPointMetadata {
     modelName?: string;
@@ -142,6 +142,8 @@ export interface LayoutSettings {
     /** xLights LayoutMode3D: true = 3D layout, false = 2D, absent = unspecified. */
     layoutMode3D?: boolean;
     layoutGroups?: LayoutGroupInfo[];
+    /** Model groups as listed in the layout; a preview also shows the members of its groups. */
+    modelGroups?: ModelGroupInfo[];
     /** xLights saved camera viewpoints (from `<Viewpoints>` in xlights_rgbeffects.xml). */
     viewpoints?: ViewpointsResult;
 }

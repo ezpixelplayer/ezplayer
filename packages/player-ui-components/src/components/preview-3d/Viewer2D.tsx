@@ -61,7 +61,7 @@ export interface Viewer2DProps {
     onRenderHandle?: (handle: PreviewRenderHandle | null) => void;
 }
 
-function Optimized2DPointCloud({
+export function Optimized2DPointCloud({
     points,
     liveData,
     selectedIds,
@@ -198,11 +198,10 @@ function Optimized2DPointCloud({
         geometryManagerRef.current.updateLiveDataColors(liveData);
     });
 
-    const primitiveKey = `point-cloud-2d-${points.length}`;
-
     if (!group) return null;
 
-    return <primitive key={primitiveKey} object={group} />;
+    // Key on the group itself: remounting the same object under a new key breaks r3f's later swap.
+    return <primitive key={group.uuid} object={group} />;
 }
 
 interface Shape2DMeshProps {
