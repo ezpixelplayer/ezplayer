@@ -222,6 +222,9 @@ instance per folder: a second EZPlayer (or another writer) that finds the lock
 held will refuse to open the folder. The lock auto-expires a few seconds after
 its owner exits, so a crash does not leave the folder permanently locked.
 
+A running EZPlayer keeps checking its lock, and if another EZPlayer has taken
+over, it stops playing and exits (exit code 3).
+
 ## First run
 
 The `.ezplayer/` subdirectory is created automatically the first time EZPlayer
