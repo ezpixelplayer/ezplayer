@@ -66,6 +66,9 @@ import { WindowListEditor } from './WindowListEditor';
 
 export const APPS_SETTINGS_SECTION_KEY = 'apps';
 
+/** The instance list, Install, Activity and Options dialogs share this one size so they don't jump around. */
+export const APPS_DIALOG_PAPER_SX = { height: '80vh', maxHeight: '90vh' } as const;
+
 const EMPTY: AppsState = { apps: [], instances: [], defaultSchedule: [], defaults: APP_DEFAULTS, inputMappings: [] };
 const POLL_MS = 3000;
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -292,7 +295,13 @@ export const AppsSettings: React.FC = () => {
                 onRemoveAll={() => setDialog({ kind: 'removeAll' })}
                 onUninstallAll={() => setDialog({ kind: 'uninstallAll' })}
             />
-            <Dialog open={dialog?.kind === 'activity'} onClose={() => setDialog(null)} fullWidth maxWidth="md">
+            <Dialog
+                open={dialog?.kind === 'activity'}
+                onClose={() => setDialog(null)}
+                fullWidth
+                maxWidth="md"
+                PaperProps={{ sx: APPS_DIALOG_PAPER_SX }}
+            >
                 <DialogTitle>App activity</DialogTitle>
                 <DialogContent>
                     <UsageSection state={state} appsById={appsById} busy={busy} command={command} />
@@ -1008,7 +1017,7 @@ const InstallDialog: React.FC<{
         .sort((a, b) => byName(a.name, b.name));
 
     return (
-        <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+        <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: APPS_DIALOG_PAPER_SX }}>
             <DialogTitle>Install or update apps</DialogTitle>
             <DialogContent>
                 <Stack spacing={1.5} sx={{ pt: 1 }}>
@@ -1291,7 +1300,7 @@ const OptionsDialog: React.FC<{
     command: Command;
     onClose: () => void;
 }> = ({ open, state, busy, playerUrl, command, onClose }) => (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: APPS_DIALOG_PAPER_SX }}>
         <DialogTitle>App options</DialogTitle>
         <DialogContent>
             <Stack spacing={1.5} sx={{ pt: 1 }}>

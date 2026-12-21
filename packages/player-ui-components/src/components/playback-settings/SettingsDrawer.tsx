@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box } from '../box/Box';
 import { LegalFooter } from './LegalFooter';
+import { APPS_DIALOG_PAPER_SX, APPS_SETTINGS_SECTION_KEY } from './sections/AppsSettings';
 
 /**
  * A tile in the SettingsDrawer gallery. Two shapes:
@@ -39,13 +40,21 @@ interface SettingsDrawerProps {
     sections: SettingsSection[];
 }
 
-const SectionDialog: React.FC<{ open: boolean; title: string; onClose: () => void; children: React.ReactNode }> = ({
-    open,
-    title,
-    onClose,
-    children,
-}) => (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { maxHeight: '90vh' } }}>
+const SectionDialog: React.FC<{
+    open: boolean;
+    title: string;
+    onClose: () => void;
+    children: React.ReactNode;
+    /** Fixed-height frame, so it matches the dialogs that open from inside it. */
+    fixedSize?: boolean;
+}> = ({ open, title, onClose, children, fixedSize }) => (
+    <Dialog
+        open={open}
+        onClose={onClose}
+        maxWidth="md"
+        fullWidth
+        PaperProps={{ sx: fixedSize ? APPS_DIALOG_PAPER_SX : { maxHeight: '90vh' } }}
+    >
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Typography variant="h5">{title}</Typography>
             <Tooltip title="Close">
@@ -139,6 +148,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({ title, statusAre
                         key={s.key}
                         open={activeDialog === s.key}
                         title={s.title ?? s.label}
+                        fixedSize={s.key === APPS_SETTINGS_SECTION_KEY}
                         onClose={closeActiveDialog}
                     >
                         {s.content}
