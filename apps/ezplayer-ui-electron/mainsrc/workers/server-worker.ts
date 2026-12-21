@@ -534,6 +534,9 @@ parentPort.on('message', async (msg: MainToServerWorkerMessage) => {
     } else if (msg.type === 'updateAudioBuffer') {
         curAudioRing = new AudioChunkRingBuffer(msg.buffer, false);
         audioPumpAfterSeq = curAudioRing.latestSeq;
+        // A new ring (playback restarted) counts from 0 again: the analysis must not wait for the old ring's count.
+        analysisAfterSeq = curAudioRing.latestSeq;
+        if (analyzer) analyzer = new AudioAnalyzer();
     } else if (msg.type === 'busAudio') {
         sendBusAudio(msg.chunk);
     } else if (msg.type === 'cloudAudioMode') {
@@ -1291,6 +1294,7 @@ function analysisTick(): void {
         return;
     }
     if (!curAudioRing || !analyzer) return;
+    if (curAudioRing.latestSeq < analysisAfterSeq) analysisAfterSeq = 0; // a ring that started over
     for (const chunk of curAudioRing.readAfter(analysisAfterSeq)) {
         analysisAfterSeq = chunk.seq;
         for (const frame of analyzer.push(chunk)) {
