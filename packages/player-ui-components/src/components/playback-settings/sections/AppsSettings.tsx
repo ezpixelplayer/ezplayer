@@ -32,6 +32,7 @@ import {
     Typography,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import CloseIcon from '@mui/icons-material/Close';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
@@ -65,6 +66,21 @@ import { useFrameServerUrl } from '../../../hooks/useFrameServerUrl';
 import { WindowListEditor } from './WindowListEditor';
 
 export const APPS_SETTINGS_SECTION_KEY = 'apps';
+
+/** The instance list, Install, Activity and Options dialogs share this one size so they don't jump around. */
+export const APPS_DIALOG_PAPER_SX = { height: '80vh', maxHeight: '90vh' } as const;
+
+/** Same X as the section frame around us, so every dialog here closes the same way. */
+const DialogTitleWithClose: React.FC<{ onClose: () => void; children: React.ReactNode }> = ({ onClose, children }) => (
+    <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>{children}</Box>
+        <Tooltip title="Close">
+            <IconButton onClick={onClose} size="small" aria-label="close">
+                <CloseIcon />
+            </IconButton>
+        </Tooltip>
+    </DialogTitle>
+);
 
 const EMPTY: AppsState = { apps: [], instances: [], defaultSchedule: [], defaults: APP_DEFAULTS, inputMappings: [] };
 const POLL_MS = 3000;
@@ -292,14 +308,17 @@ export const AppsSettings: React.FC = () => {
                 onRemoveAll={() => setDialog({ kind: 'removeAll' })}
                 onUninstallAll={() => setDialog({ kind: 'uninstallAll' })}
             />
-            <Dialog open={dialog?.kind === 'activity'} onClose={() => setDialog(null)} fullWidth maxWidth="md">
-                <DialogTitle>App activity</DialogTitle>
+            <Dialog
+                open={dialog?.kind === 'activity'}
+                onClose={() => setDialog(null)}
+                fullWidth
+                maxWidth="md"
+                PaperProps={{ sx: APPS_DIALOG_PAPER_SX }}
+            >
+                <DialogTitleWithClose onClose={() => setDialog(null)}>App activity</DialogTitleWithClose>
                 <DialogContent>
                     <UsageSection state={state} appsById={appsById} busy={busy} command={command} />
                 </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => setDialog(null)}>Close</Button>
-                </DialogActions>
             </Dialog>
             <OptionsDialog
                 open={dialog?.kind === 'options'}
@@ -506,7 +525,7 @@ const InstanceSettingsDialog: React.FC<{
     const exposure = inst.exposure ?? 'public';
     return (
         <Dialog open onClose={onClose} fullWidth maxWidth="sm">
-            <DialogTitle>
+            <DialogTitleWithClose onClose={onClose}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
                     <Box sx={{ flex: 1, minWidth: 140, mr: 1 }}>{inst.title ?? appLabel(manifest, inst.name)}</Box>
                     <InstanceActions
@@ -522,7 +541,7 @@ const InstanceSettingsDialog: React.FC<{
                     {appLabel(manifest, inst.appId)}
                     {manifest ? ` v${manifest.version} · ${manifest.runtime}` : ''} · /apps/{inst.name}/
                 </Typography>
-            </DialogTitle>
+            </DialogTitleWithClose>
             <DialogContent>
                 {/* The title's rule zeroes the content's top padding, so the padding sits on an inner box or the labels clip. */}
                 <Stack spacing={2} sx={{ pt: 1 }}>
@@ -625,9 +644,6 @@ const InstanceSettingsDialog: React.FC<{
                     <Report inst={inst} />
                 </Stack>
             </DialogContent>
-            <DialogActions>
-                <Button onClick={onClose}>Close</Button>
-            </DialogActions>
         </Dialog>
     );
 };
@@ -1008,8 +1024,8 @@ const InstallDialog: React.FC<{
         .sort((a, b) => byName(a.name, b.name));
 
     return (
-        <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-            <DialogTitle>Install or update apps</DialogTitle>
+        <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: APPS_DIALOG_PAPER_SX }}>
+            <DialogTitleWithClose onClose={onClose}>Install or update apps</DialogTitleWithClose>
             <DialogContent>
                 <Stack spacing={1.5} sx={{ pt: 1 }}>
                     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
@@ -1274,9 +1290,6 @@ const InstallDialog: React.FC<{
                     </SourceRow>
                 </Stack>
             </DialogContent>
-            <DialogActions>
-                <Button onClick={onClose}>Close</Button>
-            </DialogActions>
         </Dialog>
     );
 };
@@ -1291,8 +1304,8 @@ const OptionsDialog: React.FC<{
     command: Command;
     onClose: () => void;
 }> = ({ open, state, busy, playerUrl, command, onClose }) => (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-        <DialogTitle>App options</DialogTitle>
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: APPS_DIALOG_PAPER_SX }}>
+        <DialogTitleWithClose onClose={onClose}>App options</DialogTitleWithClose>
         <DialogContent>
             <Stack spacing={1.5} sx={{ pt: 1 }}>
                 <SectionCard title="Defaults for apps">
@@ -1309,9 +1322,6 @@ const OptionsDialog: React.FC<{
                 </SectionCard>
             </Stack>
         </DialogContent>
-        <DialogActions>
-            <Button onClick={onClose}>Close</Button>
-        </DialogActions>
     </Dialog>
 );
 
