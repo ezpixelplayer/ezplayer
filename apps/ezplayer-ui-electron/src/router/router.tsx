@@ -5,6 +5,7 @@ import { SuspenseLoader } from '@ezplayer/shared-ui-components';
 
 import {
     AppsSettings,
+    APPS_DIALOG_PAPER_SX,
     APPS_SETTINGS_SECTION_KEY,
     AudioSettings,
     BrightnessSettings,
@@ -176,6 +177,7 @@ const ElectronSettingsPage = () => {
             label: 'Apps',
             icon: <AppsIcon sx={{ fontSize: 56 }} />,
             content: <AppsSettings />,
+            dialogPaperSx: APPS_DIALOG_PAPER_SX,
         },
         shellSection,
         filesSection,
