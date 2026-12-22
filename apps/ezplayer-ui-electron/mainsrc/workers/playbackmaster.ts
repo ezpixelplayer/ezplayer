@@ -2517,6 +2517,7 @@ async function loadXmlCoordinates() {
 
             // backgroundImage paths are show-folder-relative; resolve them here.
             try {
+                layoutSettings.modelGroups = getAllModelGroups(xrgb);
                 const parsedGroups = getAllLayoutGroups(xrgb);
                 if (parsedGroups.length > 0) {
                     layoutSettings.layoutGroups = parsedGroups.map((g) => ({

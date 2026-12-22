@@ -73,7 +73,7 @@ export interface Viewer3DProps {
 }
 
 // Optimized point cloud rendering using shader-based geometry batches
-function OptimizedPointCloud({
+export function OptimizedPointCloud({
     points,
     liveData,
     selectedIds,
@@ -237,11 +237,10 @@ function OptimizedPointCloud({
         geometryManagerRef.current.updateLiveDataColors(liveData);
     });
 
-    const primitiveKey = `point-cloud-${points.length}`;
-
     if (!group) return null;
 
-    return <primitive key={primitiveKey} object={group} />;
+    // Key on the group itself: remounting the same object under a new key breaks r3f's later swap.
+    return <primitive key={group.uuid} object={group} />;
 }
 
 // Component to handle click events with raycasting

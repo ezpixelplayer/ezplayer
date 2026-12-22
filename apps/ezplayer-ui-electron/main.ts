@@ -54,6 +54,7 @@ import {
     ensureExclusiveFolderHeadless,
     getWelcomeShowCloud,
     hasValidConfiguredShowFolder,
+    onShowFolderLost,
 } from './showfolder.js';
 import { runReset } from './mainsrc/reset.js';
 import { ipcMain } from 'electron';
@@ -175,6 +176,28 @@ export function getMainWindow() {
 export { getAudioWindows as getAudioWindow } from './mainsrc/audioWindows.js';
 
 let isQuitting = false;
+
+// Another player has taken over the show folder. Two players on one folder
+// both drive the lights and the speakers, so this one stops and exits. The
+// exit code matches a headless start that finds the folder already in use.
+onShowFolderLost((_showFolder, reason) => {
+    console.error(`EZPlayer: ${reason.message}; stopping this instance`);
+    if (isQuitting) return;
+    isQuitting = true;
+    // app.quit() always exits 0, which would also let a pending update install.
+    const exit = () => app.exit(3);
+    const giveUp = setTimeout(exit, 5_000);
+    void stopPlayerPlayback().finally(() => {
+        clearTimeout(giveUp);
+        if (!isHeadless()) {
+            dialog.showErrorBox(
+                'EZPlayer is closing',
+                'Another EZPlayer instance has taken over this show folder, so this one has stopped playing.',
+            );
+        }
+        exit();
+    });
+});
 
 // Polyfill for `__dirname` in ES Modules
 const __filename = fileURLToPath(import.meta.url);

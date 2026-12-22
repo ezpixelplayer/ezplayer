@@ -221,6 +221,7 @@ export const TestTweakScreen: React.FC<TestTweakScreenProps> = ({ title, statusA
                         selectionStrength={active ? 0.25 : several ? 0.4 : 1}
                         // The pattern here is the real one, on the lights.
                         hideRainbowToggle
+                        openOnAllModels
                         showList
                         initialShowList={roomForList}
                         sidePanelLabel="what to test"

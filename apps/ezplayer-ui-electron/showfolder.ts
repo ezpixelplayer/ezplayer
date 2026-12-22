@@ -1,10 +1,9 @@
 import { dialog } from 'electron';
 import Store from 'electron-store';
-import lockfile from 'proper-lockfile';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { getMainWindow } from './main';
-import { showFolderLockPath, updateShowFolderLock } from './mainsrc/showfolder-lock.js';
+import { holdShowFolder } from './mainsrc/showfolder-hold.js';
 
 const store = new Store<{
     showFolder?: string;
@@ -187,27 +186,22 @@ async function getOrPickShowFolder(forcepick: boolean): Promise<string | null> {
     return null;
 }
 
-// Try to lock the folder itself; we lock a well-known file inside it.
+/** Called when another player takes over the folder this one has open. */
+let showFolderLostHandler: ((showFolder: string, reason: Error) => void) | null = null;
+
+/** Register what to do when another player takes over the open show folder. */
+export function onShowFolderLost(handler: (showFolder: string, reason: Error) => void) {
+    showFolderLostHandler = handler;
+}
+
+// Lock the folder (through a well-known file inside it) and keep it locked.
 async function tryLockShowFolder(showFolder: string) {
-    const lockTarget = showFolderLockPath(showFolder);
-    // Ensure the target exists (proper-lockfile locks an existing path). The
-    // contents are ours: stamping the pid now lets a later reader tell a live
-    // holder from a leftover file. Ports are added once the server binds.
-    await fsp.writeFile(lockTarget, '', { flag: 'a' });
-    // Clear any ports left by an earlier run; this session has bound none yet.
-    await updateShowFolderLock(showFolder, { pid: process.pid, webPort: undefined, kioskPort: undefined });
-    // Acquire lock; stale lock will auto-break after 30s unless renewed
-    const release = await lockfile.lock(lockTarget, {
-        realpath: false,
-        retries: { retries: 4, factor: 2, minTimeout: 500, maxTimeout: 4_000 },
-        update: 2_000,
-        stale: 5_000, // consider lock stale if owner vanished for 5s
-        onCompromised: (err: Error) => {
-            // handle sudden process death of lock owner
-            console.error('Lock compromised:', err);
-        },
+    const hold = await holdShowFolder(showFolder, (reason) => {
+        // The lock is the other player's now; there is nothing left to release.
+        if (currentShowFolder === showFolder) releaseLock = null;
+        showFolderLostHandler?.(showFolder, reason);
     });
-    return release; // call to release on exit
+    return hold.release; // call to release on exit
 }
 
 export function getCurrentShowFolder() {
