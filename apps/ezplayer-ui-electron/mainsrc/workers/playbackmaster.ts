@@ -145,6 +145,7 @@ import {
     setRFWarningCallback,
 } from './rfparent';
 import { PlaylistSyncItem } from './rfsync';
+import { ViewerPullRounds, viewerPullDue } from './viewerpull';
 import {
     sendEzvcInitiateCheck,
     setEzvcCatalog,
@@ -768,35 +769,22 @@ function sendControllerStateUpdate() {
 
 let lastRFCheck: number = Date.now();
 
-// With both backends on, each round asks the built-in request line first and polls
-// Remote Falcon only when that had nothing (see the ezvc suggestion callback). The
-// two checks fire in the same tick because they share the timing. Remote Falcon is
-// held only while the built-in window is open: the two schedules may differ, and a
-// closed built-in window sends no check, so nothing would release the hold.
-let rfCheckDeferred = false;
-let rfCheckDeferredAt = 0;
-/** If the built-in check never answers (cloud unreachable), stop holding Remote Falcon. */
-const RF_DEFER_MAX_MS = 3000;
+/** Requests not yet started. While any wait, no viewer pick is pulled: it stays in
+ *  the viewers' line until the player has room for it. */
+function interactivePicksWaiting(): boolean {
+    return !!foregroundPlayerRunState.immediateItem || foregroundPlayerRunState.interactiveQueue.length > 0;
+}
+
+const pullRounds = new ViewerPullRounds({
+    builtIn: sendEzvcInitiateCheck,
+    remoteFalcon: sendRFInitiateCheck,
+    waiting: interactivePicksWaiting,
+});
+
 function initiateRFCheck() {
     const vc = latestSettings?.viewerControl;
     const bothOn = !!vc && !!getActiveViewerControlSchedule(vc, 'ezplayer') && !!ezvcCloudUrl && !!ezvcPlayerToken;
-    if (!bothOn) {
-        sendRFInitiateCheck();
-        return;
-    }
-    const now = Date.now();
-    if (rfCheckDeferred && now - rfCheckDeferredAt > RF_DEFER_MAX_MS) {
-        rfCheckDeferred = false;
-        sendRFInitiateCheck();
-        return;
-    }
-    rfCheckDeferred = true;
-    rfCheckDeferredAt = now;
-}
-function releaseDeferredRFCheck() {
-    if (!rfCheckDeferred) return;
-    rfCheckDeferred = false;
-    sendRFInitiateCheck();
+    pullRounds.startRemoteFalcon(bothOn, Date.now());
 }
 
 /** The RF song list for a playlist, or undefined when there is no such
@@ -896,20 +884,14 @@ function sendRemoteUpdate() {
     const items = trimmedRemotePlaylistItems(rfStat.playlist);
     //emitInfo(`Set RF Now Playlists ${JSON.stringify(items)}`);
     if (items) setRFPlaylist(items);
-    if (now_playing) {
-        const diff = (now_playing.until ?? 0) - foregroundPlayerRunState.currentTime;
-        if (diff >= 3000 && diff < 4000) {
-            //emitInfo("Initiate while-playing RF check");
-            initiateRFCheck();
-        }
-    } else {
-        const dn = Date.now();
-        if (dn - lastRFCheck > 5000) {
-            lastRFCheck = dn;
-            //emitInfo("Initiate idle RF check");
-            initiateRFCheck();
-        }
-    }
+    const dn = Date.now();
+    const due = viewerPullDue({
+        waiting: interactivePicksWaiting(),
+        remainingMs: now_playing && (now_playing.until ?? 0) - foregroundPlayerRunState.currentTime,
+        sinceLastPollMs: dn - lastRFCheck,
+    });
+    if (due === 'poll') lastRFCheck = dn;
+    if (due) initiateRFCheck();
 }
 
 // ---- Viewer-pick repeat guard ---------------------------------------------
@@ -1046,16 +1028,14 @@ function configureEzvc() {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     setEzvcConfig({ cloudUrl: ezvcCloudUrl, playerToken: ezvcPlayerToken, tz }, (next) => {
         if (!next.songId) {
-            // Nothing requested on the viewer page: Remote Falcon's turn.
-            releaseDeferredRFCheck();
+            pullRounds.builtInAnswered('none');
             return;
         }
         if (!admitViewerPick(next.songId, 'viewer')) {
-            // Dropped, so nothing from the built-in line this round: Remote Falcon's turn.
-            releaseDeferredRFCheck();
+            pullRounds.builtInAnswered('dropped', next.songId);
             return;
         }
-        rfCheckDeferred = false; // the built-in line had something; Remote Falcon sits this round out
+        pullRounds.builtInAnswered('admitted', next.songId);
         processCommand({
             command: 'playsong',
             immediate: false,
@@ -1199,32 +1179,17 @@ function sendEzvcUpdate() {
         setEzvcPlaylist(songs);
     }
 
-    if (now_playing) {
-        const diff = (now_playing.until ?? 0) - foregroundPlayerRunState.currentTime;
-        if (diff >= 3000 && diff < 4000) {
-            sendEzvcInitiateCheck();
-        } else if (
-            now_playing.type === 'Scheduled' &&
-            !foregroundPlayerRunState.immediateItem &&
-            foregroundPlayerRunState.interactiveQueue.length === 0 &&
-            scheduleInterruptsAtOnce(now_playing)
-        ) {
-            // The schedule lets a pick cut in mid-song, so ask as often as when idle,
-            // but only while the schedule itself is playing: a pick that is playing
-            // or waiting is not to be cut into by the next one.
-            const dn = Date.now();
-            if (dn - lastEzvcCheck > 5000) {
-                lastEzvcCheck = dn;
-                sendEzvcInitiateCheck();
-            }
-        }
-    } else {
-        const dn = Date.now();
-        if (dn - lastEzvcCheck > 5000) {
-            lastEzvcCheck = dn;
-            sendEzvcInitiateCheck();
-        }
-    }
+    const dn = Date.now();
+    const due = viewerPullDue({
+        waiting: interactivePicksWaiting(),
+        remainingMs: now_playing && (now_playing.until ?? 0) - foregroundPlayerRunState.currentTime,
+        // Only while the schedule itself is playing: a pick that is playing is not
+        // to be cut into by the next one.
+        cutInAnytime: !!now_playing && now_playing.type === 'Scheduled' && scheduleInterruptsAtOnce(now_playing),
+        sinceLastPollMs: dn - lastEzvcCheck,
+    });
+    if (due === 'poll') lastEzvcCheck = dn;
+    if (due) pullRounds.startBuiltIn();
 }
 
 // Max volume slew rate: ramp 1% per this many ms toward the target. The playback
@@ -1931,7 +1896,10 @@ function dispatchSettings(settings: PlaybackSettings) {
                 if (!pl) return;
                 const s = pl.items.find((seq) => seq.sequence === next.playlistIndex);
                 if (!s) return;
-                if (!admitViewerPick(s.id, 'remote-falcon')) return;
+                if (!admitViewerPick(s.id, 'remote-falcon')) {
+                    pullRounds.remoteFalconAnswered('dropped', s.id);
+                    return;
+                }
                 processCommand({
                     command: 'playsong',
                     immediate: false,
