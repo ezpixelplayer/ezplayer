@@ -6,7 +6,7 @@ title: Install or update apps
 # Install or update apps
 
 Opened by **Install or update apps** on the Apps screen. For the folder layout and manifest of an
-installed app, see [Installing](../../advanced/apps.md#installing).
+installed app, see [Installing](../../advanced/apps.md#installing-apps).
 
 ## The app list
 
