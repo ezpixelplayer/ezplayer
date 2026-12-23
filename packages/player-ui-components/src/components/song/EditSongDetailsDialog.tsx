@@ -29,6 +29,8 @@ import {
 } from '../..';
 import { getFSEQDurationMSBrowser } from '../../util/fsequtil';
 import { ServerFilePickerDialog } from './ServerFilePickerDialog';
+import { ChannelMismatchWarning } from './ChannelMismatchWarning';
+import { DurationMismatchWarning } from './DurationMismatchWarning';
 import { saveErrorMessage, SongSaveProgress } from './SongSaveProgress';
 
 const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
@@ -127,6 +129,10 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
     const [newFiles, setNewFiles] = useState<SequenceFiles>({});
     const [pickerFor, setPickerFor] = useState<'fseq' | 'mp3' | 'image' | null>(null);
     const [newDurationSecs, setNewDurationSecs] = useState<number | undefined>(undefined);
+    /** Channel count from a newly chosen FSEQ's header, when it could be read. */
+    const [newFseqChannels, setNewFseqChannels] = useState<number | undefined>(undefined);
+    /** Length of a newly chosen audio file in seconds, when it could be read. */
+    const [newAudioSecs, setNewAudioSecs] = useState<number | undefined>(undefined);
     /** Save in flight: derived audio is built before the record commits. */
     const [saving, setSaving] = useState(false);
 
@@ -150,6 +156,8 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
 
             setUploadedFiles(selectedSong?.files || {});
             setNewFiles({});
+            setNewFseqChannels(undefined);
+            setNewAudioSecs(undefined);
         }
     }, [open, selectedSongId, sequenceData]);
 
@@ -252,6 +260,8 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
         if (file) {
             const fileKey = type === 'mp3' ? 'audio' : type === 'image' ? 'thumb' : 'fseq';
             setNewFiles((prev) => ({ ...prev, [fileKey]: file }));
+            if (type === 'fseq') setNewFseqChannels(undefined);
+            if (type === 'mp3') setNewAudioSecs(undefined);
 
             if (type === 'fseq' && typeof window !== 'undefined' && window.electronAPI?.autoDetectSongFilesFromFseq) {
                 try {
@@ -266,6 +276,9 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
                         }
                         return next;
                     });
+                    setNewFseqChannels(detected?.channelCount);
+                    // Only when the detected audio is the one in use (none was picked by hand).
+                    if (detected?.audioFile && !newFiles.audio) setNewAudioSecs(detected.audioDurationSecs);
                     if (detected?.durationSecs) {
                         setNewDurationSecs(detected.durationSecs);
                     }
@@ -286,6 +299,7 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
                         `[EditSong][MP3] Extracted metadata: title=${metadata?.title ?? '(none)'}, artist=${metadata?.artist ?? '(none)'}, image=${metadata?.imageFile ?? '(none)'}`,
                     );
                     applyDetectedMetadata(metadata ?? {});
+                    setNewAudioSecs(metadata?.durationSecs);
                     console.log('[EditSong][MP3] Metadata applied (only empty fields are auto-filled).');
                     if (!metadata?.title && !metadata?.artist && !metadata?.imageFile) {
                         console.log('[EditSong][MP3] No usable ID3 metadata found (title/artist/image all empty).');
@@ -414,6 +428,8 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
         setErrors({ title: false, artist: false, lead_time: false, trail_time: false, volume_adj: false, tags: false });
         setNewFiles({});
         setNewDurationSecs(undefined);
+        setNewFseqChannels(undefined);
+        setNewAudioSecs(undefined);
     };
 
     const handleCancel = () => {
@@ -570,6 +586,7 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
                                             {getFileName(newFiles?.fseq || uploadedFiles?.fseq) || 'No FSEQ file'}
                                         </Typography>
                                     </Box>
+                                    {newFiles?.fseq && <ChannelMismatchWarning fseqChannels={newFseqChannels} />}
                                 </Box>
 
                                 {/* MP3 File (optional) */}
@@ -606,6 +623,15 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
                                             {getFileName(newFiles?.audio || uploadedFiles?.audio) || 'No audio file'}
                                         </Typography>
                                     </Box>
+                                    {newFiles?.audio && (
+                                        <DurationMismatchWarning
+                                            audioSecs={newAudioSecs}
+                                            seqSecs={
+                                                newDurationSecs ??
+                                                sequenceData?.find((s) => s.id === selectedSongId)?.work?.length
+                                            }
+                                        />
+                                    )}
                                 </Box>
 
                                 {/* Image File */}

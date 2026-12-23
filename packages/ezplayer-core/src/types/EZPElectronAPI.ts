@@ -74,6 +74,10 @@ export interface AutoDetectedSongFiles {
     detectedTitle?: string;
     detectedArtist?: string;
     durationSecs?: number;
+    /** Highest channel the FSEQ covers per its header; undefined when unknown. */
+    channelCount?: number;
+    /** Length in seconds of the detected audio file; undefined when unknown. */
+    audioDurationSecs?: number;
     /** True when the FSEQ header names an audio file that must be resolved. */
     audioRequired?: boolean;
     /** Basename of the audio file named in the FSEQ header, when present. */
@@ -85,6 +89,8 @@ export interface AudioTagMetadata {
     artist?: string;
     imageFile?: string;
     imageGeneratedFromAudio?: boolean;
+    /** Length in seconds of the audio file; undefined when unknown. */
+    durationSecs?: number;
 }
 
 export interface BatchImportFailure {

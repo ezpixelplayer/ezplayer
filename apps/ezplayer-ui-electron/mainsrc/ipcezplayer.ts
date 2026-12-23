@@ -68,7 +68,11 @@ import {
     updateCloudWorkerSequences,
     uploadLayoutNow,
 } from './workers/cloudpollparent.js';
-import { autoDetectSongFilesFromFseq, extractAudioTagMetadata } from './data/song-file-autodetect.js';
+import {
+    autoDetectSongFilesFromFseq,
+    extractAudioTagMetadata,
+    getAudioDurationSecs,
+} from './data/song-file-autodetect.js';
 import { batchImportSequences, batchImportSequencesFromFolder } from './data/batch-sequence-import.js';
 import {
     deriveAudioForRecord,
@@ -1297,10 +1301,15 @@ export async function registerContentHandlers(mainWindow: BrowserWindow | null, 
 
     ipcMain.handle('ipcAutoDetectSongFilesFromFseq', async (_event, fseqPath: string) => {
         const mediaFolder = getSettingsCache()?.mediaFolder;
-        return autoDetectSongFilesFromFseq(fseqPath, { mediaFolder });
+        const detected = await autoDetectSongFilesFromFseq(fseqPath, { mediaFolder });
+        // For the song dialogs' duration-mismatch warning; bulk import skips this.
+        const audioDurationSecs = await getAudioDurationSecs(detected.audioFile);
+        return audioDurationSecs ? { ...detected, audioDurationSecs } : detected;
     });
     ipcMain.handle('ipcExtractAudioTagMetadata', async (_event, audioPath: string) => {
-        return extractAudioTagMetadata(audioPath);
+        const meta = await extractAudioTagMetadata(audioPath);
+        const durationSecs = await getAudioDurationSecs(audioPath);
+        return durationSecs ? { ...meta, durationSecs } : meta;
     });
     ipcMain.handle('ipcBatchImportSequences', async (_event, fseqPaths: string[]) => {
         const mediaFolder = getSettingsCache()?.mediaFolder;

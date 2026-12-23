@@ -2,6 +2,8 @@ import * as path from 'path';
 import * as fs from 'node:fs/promises';
 import { parseAudioTags } from 'audiofile';
 import { FSEQReaderAsync } from '@ezplayer/epp';
+import { spawn } from 'node:child_process';
+import { resolveFfmpegBinary } from './derived-audio.js';
 
 const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.wma', '.mp4'];
 const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'];
@@ -44,6 +46,11 @@ export interface AutoDetectedSongFiles {
     detectedTitle?: string;
     detectedArtist?: string;
     durationSecs?: number;
+    /**
+     * Highest channel the FSEQ covers, from its header (sparse ranges when
+     * present, else the step size). Undefined when the header gave none.
+     */
+    channelCount?: number;
     /**
      * True when the FSEQ header names an audio file (`mf`/`mu`/`md`).
      * Bulk import uses this to fail sequences whose required audio is missing.
@@ -203,6 +210,39 @@ async function findAudioRecursive(root: string, baseNames: string[], exactOnly =
     return undefined;
 }
 
+/**
+ * Length of an audio file in seconds, read from the bundled ffmpeg's banner
+ * (`Duration: HH:MM:SS.xx`). Undefined whenever it cannot be determined.
+ */
+export async function getAudioDurationSecs(audioFilePath: string | undefined): Promise<number | undefined> {
+    if (!audioFilePath) return undefined;
+    try {
+        const bin = resolveFfmpegBinary();
+        const banner = await new Promise<string>((resolve, reject) => {
+            // `-i` with no output makes ffmpeg print the banner and exit non-zero; that is expected.
+            const child = spawn(bin, ['-hide_banner', '-i', audioFilePath], { windowsHide: true });
+            let err = '';
+            const timer = setTimeout(() => child.kill(), 10_000);
+            child.stderr.on('data', (d) => (err += d.toString()));
+            child.on('error', (e) => {
+                clearTimeout(timer);
+                reject(e);
+            });
+            child.on('close', () => {
+                clearTimeout(timer);
+                resolve(err);
+            });
+        });
+        const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(banner);
+        if (!m) return undefined;
+        const secs = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+        return Number.isFinite(secs) && secs > 0 ? secs : undefined;
+    } catch (error) {
+        console.warn(`[SongAutoDetect] Audio duration unavailable for "${audioFilePath}": ${String(error)}`);
+        return undefined;
+    }
+}
+
 export async function extractAudioTagMetadata(audioFilePath: string): Promise<AudioTagMetadata> {
     const out: AudioTagMetadata = {};
     try {
@@ -256,6 +296,10 @@ export async function autoDetectSongFilesFromFseq(
     try {
         const header = await FSEQReaderAsync.readFSEQHeaderAsync(fseqFilePath);
         out.durationSecs = (header.frames * header.msperframe) / 1000;
+        // A sparse FSEQ stores only some ranges; its span in the show is where the last one ends.
+        const sparseEnd = (header.chranges ?? []).reduce((m, r) => Math.max(m, r.startch - 1 + r.chcount), 0);
+        const chans = sparseEnd > 0 ? sparseEnd : header.channels;
+        if (Number.isFinite(chans) && chans > 0) out.channelCount = chans;
         const keys = Object.keys(header.headers);
         console.log(
             `[SongAutoDetect] FSEQ headers [${keys.join(', ')}]: ${keys.map((k) => `${k}="${header.headers[k]}"`).join(', ') || '(empty)'}`,

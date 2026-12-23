@@ -18,6 +18,8 @@ import { TextField, ToastMsgs } from '@ezplayer/shared-ui-components';
 
 import {
     AppDispatch,
+    ChannelMismatchWarning,
+    DurationMismatchWarning,
     postSequenceData,
     RootState,
     saveErrorMessage,
@@ -53,6 +55,10 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
     const [imageFile, setImageFile] = useState<string | undefined>(undefined);
     const [imageUrl, setImageUrl] = useState<string>('');
     const [needValidFseqFile, setNeedValidFseqFile] = useState(false);
+    /** Channel count from the chosen FSEQ's header, when it could be read. */
+    const [fseqChannels, setFseqChannels] = useState<number | undefined>(undefined);
+    /** Length of the chosen audio file in seconds, when it could be read. */
+    const [audioSecs, setAudioSecs] = useState<number | undefined>(undefined);
     /** Save in flight: derived audio is built before the record commits. */
     const [saving, setSaving] = useState(false);
     const normalizeNewSongs = useSelector((state: RootState) => state.playbackSettings.settings.normalizeNewSongs);
@@ -75,7 +81,9 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
 
     useEffect(() => {
         setFseqFile(undefined);
+        setFseqChannels(undefined);
         setMp3File(undefined);
+        setAudioSecs(undefined);
         setImageFile(undefined);
         setImageUrl('');
         setNewSongData({
@@ -154,6 +162,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                 if (lowerFile.endsWith('.fseq')) {
                     console.log(`[AddSong] FSEQ selected: "${file}"`);
                     setFseqFile(file);
+                    setFseqChannels(undefined);
                     setNeedValidFseqFile(false);
 
                     if (typeof window !== 'undefined' && window.electronAPI?.autoDetectSongFilesFromFseq) {
@@ -165,10 +174,13 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                             );
                             if (detected?.audioFile) {
                                 setMp3File((prev) => prev ?? detected.audioFile);
+                                // Only when the detected audio is the one in use (none was picked by hand).
+                                if (!mp3File) setAudioSecs(detected.audioDurationSecs);
                             }
                             if (detected?.imageFile) {
                                 setImageFile((prev) => prev ?? detected.imageFile);
                             }
+                            setFseqChannels(detected?.channelCount);
                             if (detected?.durationSecs) {
                                 setNewSongData((prev) => ({ ...prev, length: detected.durationSecs! }));
                             }
@@ -193,11 +205,13 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                     console.log(`[AddSong] Ignored non-fseq file for FSEQ field: "${file}"`);
                     setNeedValidFseqFile(true);
                     setFseqFile(undefined);
+                    setFseqChannels(undefined);
                 }
             } else if (type === 'mp3') {
                 if (isSupportedAudioName(lowerFile)) {
                     console.log(`[AddSong][Audio] Selected audio file: "${file}"`);
                     setMp3File(file);
+                    setAudioSecs(undefined);
                     if (typeof window !== 'undefined' && window.electronAPI?.extractAudioTagMetadata) {
                         try {
                             console.log(`[AddSong][MP3] Starting metadata extraction for: "${file}"`);
@@ -207,6 +221,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                             );
                             // MP3 field re-selection should refresh title/artist/image for the newly selected song.
                             applyMetadata(metadata ?? {}, 'replace-existing');
+                            setAudioSecs(metadata?.durationSecs);
                             if (!metadata?.title && !metadata?.artist && !metadata?.imageFile) {
                                 console.log(
                                     '[AddSong][MP3] No usable ID3 metadata found (title/artist/image all empty).',
@@ -223,6 +238,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                 } else {
                     console.warn(`[AddSong][MP3] Ignored non-MP3 file in MP3 field: "${file}"`);
                     setMp3File(undefined);
+                    setAudioSecs(undefined);
                 }
             } else if (type === 'image') {
                 if (
@@ -343,6 +359,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                                 </Typography>
                             )}
                             {fseqFile && <Typography sx={{ mt: 1 }}>{fseqFile}</Typography>}
+                            {fseqFile && <ChannelMismatchWarning fseqChannels={fseqChannels} />}
                         </Grid>
                         <Grid item xs={12}>
                             <Typography variant="h5" sx={{ mb: 1 }} fontWeight="bold">
@@ -357,6 +374,9 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                                 onChange={(e) => handleFileChange(e?.target?.files[0]?.path, 'mp3')}
                             />
                             {mp3File && <Typography sx={{ mt: 1 }}>{mp3File}</Typography>}
+                            {mp3File && fseqFile && (
+                                <DurationMismatchWarning audioSecs={audioSecs} seqSecs={newSongData.length} />
+                            )}
                         </Grid>
                         <Grid item xs={12}>
                             <Typography variant="h5" sx={{ mb: 1 }} fontWeight="bold">
