@@ -53,6 +53,8 @@ const DEFAULT_FAILURE_THRESHOLD = 5;
 
 let cloudUrl = '';
 let playerIdToken = '';
+let appVersion: string | undefined;
+let appArch: string | undefined;
 let showFolder = '';
 let existingSequences: SequenceRecord[] = [];
 let layoutMeta: NonNullable<CloudConfig['layoutMeta']> = {};
@@ -464,6 +466,8 @@ async function pollRegistration() {
     const body: PlayerCheckinRequest = {
         now: Date.now(),
         pollIntervalMs: registrationIntervalMs,
+        ...(appVersion ? { appVersion } : {}),
+        ...(appArch ? { appArch } : {}),
         ...(halted ? { halted: true } : {}),
         ...(cStatus.lastError ? { lastError: cStatus.lastError } : {}),
         ...(lastLayoutSyncAt !== undefined ? { lastLayoutSync: lastLayoutSyncAt } : {}),
@@ -2062,6 +2066,8 @@ parentPort?.on('message', (msg: CloudPollInMessage) => {
             pollSchedule = msg.pollSchedule ?? [];
             mediaFolder = msg.mediaFolder || undefined;
             ffmpegPath = msg.ffmpegPath || undefined;
+            appVersion = msg.appVersion || undefined;
+            appArch = msg.appArch || undefined;
             seedInstalledFiles();
             applyTuning(msg.tuning);
 
