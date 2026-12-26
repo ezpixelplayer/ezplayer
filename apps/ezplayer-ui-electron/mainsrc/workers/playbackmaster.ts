@@ -51,6 +51,7 @@ import {
     PlayerRunState,
     modelSpreadsAcrossPorts,
     DEFAULT_REPEAT_MATCH,
+    RepeatGuard,
     type RepeatMatch,
     portIntentFromModelIntents,
     songVolumeScale,
@@ -913,7 +914,7 @@ function viewerPickDropReason(songId: string): { reason: VcDropReason; songsAgo?
         return { reason: 'queued' };
     }
     if (same(fs.predictUpcoming(600_000, 1)[0]?.sequence_id)) return { reason: 'next' };
-    const since = fs.repeatGuard.songsSince(songId);
+    const since = fs.repeatGuard.songsSince(songId, fs.currentTime);
     if (since !== undefined && since < n) return { reason: 'recent', songsAgo: since };
     return undefined;
 }
@@ -969,7 +970,10 @@ function applyRepeatRules(): void {
     const cloud = cloudViewerRules;
     const spacing = Math.max(0, Math.floor(vc?.minSongsBetweenRepeats ?? cloud?.minBetweenSameSong ?? 0));
     const match: RepeatMatch = vc?.repeatMatch ?? cloud?.repeatMatch ?? DEFAULT_REPEAT_MATCH;
+    const forgetHours = vc?.repeatForgetHours;
     foregroundPlayerRunState.repeatGuard.spacing = spacing;
+    foregroundPlayerRunState.repeatGuard.maxAgeMs =
+        forgetHours && forgetHours > 0 ? forgetHours * 3600 * 1000 : RepeatGuard.DEFAULT_MAX_AGE_MS;
     foregroundPlayerRunState.repeatMatch = match;
 
     let warning: string | undefined;

@@ -53,39 +53,62 @@ function startsWithRequest(pl: PlaylistRecord, spacing: number, requestId: strin
 describe('RepeatGuard', () => {
     it('counts songs since a start', () => {
         const g = new RepeatGuard();
-        g.noteStart('a', false);
-        g.noteStart('b', false);
-        g.noteStart('c', false);
-        expect(g.songsSince('c')).toBe(0);
-        expect(g.songsSince('a')).toBe(2);
-        expect(g.songsSince('z')).toBeUndefined();
+        g.noteStart('a', false, 0);
+        g.noteStart('b', false, 0);
+        g.noteStart('c', false, 0);
+        expect(g.songsSince('c', 0)).toBe(0);
+        expect(g.songsSince('a', 0)).toBe(2);
+        expect(g.songsSince('z', 0)).toBeUndefined();
+    });
+
+    it('forgets a start once it is too old, however few songs have started since', () => {
+        const g = new RepeatGuard();
+        g.spacing = 10;
+        g.noteStart('a', false, 0);
+        g.noteStart('b', false, 1000);
+        const max = RepeatGuard.DEFAULT_MAX_AGE_MS;
+        expect(g.songsSince('a', max)).toBe(1);
+        expect(g.songsSince('a', max + 1)).toBeUndefined();
+        // 'b' started a second later, so it is still recent
+        expect(g.songsSince('b', max + 1)).toBe(0);
+        expect(g.playlistShouldSkip('b', 9, max + 1)).toBe(true);
+        expect(g.playlistShouldSkip('b', 9, max + 1001)).toBe(false);
+    });
+
+    it('uses the age it is set to, and carries it into a clone', () => {
+        const g = new RepeatGuard();
+        g.maxAgeMs = 3600_000;
+        g.noteStart('a', false, 0);
+        expect(g.songsSince('a', 3600_000)).toBe(0);
+        expect(g.songsSince('a', 3600_001)).toBeUndefined();
+        expect(g.clone().songsSince('a', 3600_001)).toBeUndefined();
     });
 
     it('holds the playlist spacing to 40% of its distinct songs', () => {
         const g = new RepeatGuard();
         g.spacing = 10;
-        g.noteStart('a', false);
-        g.noteStart('b', false);
-        g.noteStart('c', false);
+        g.noteStart('a', false, 0);
+        g.noteStart('b', false, 0);
+        g.noteStart('c', false, 0);
         // 9 songs -> 3: 'a' (2 since) is skipped
-        expect(g.playlistShouldSkip('a', 9)).toBe(true);
+        expect(g.playlistShouldSkip('a', 9, 0)).toBe(true);
         // 5 songs -> 2: 'a' (2 since) may play
-        expect(g.playlistShouldSkip('a', 5)).toBe(false);
-        expect(g.playlistShouldSkip('b', 5)).toBe(true);
+        expect(g.playlistShouldSkip('a', 5, 0)).toBe(false);
+        expect(g.playlistShouldSkip('b', 5, 0)).toBe(true);
         // 2 songs -> 0: never skip
-        expect(g.playlistShouldSkip('c', 2)).toBe(false);
+        expect(g.playlistShouldSkip('c', 2, 0)).toBe(false);
     });
 
     it('lets a scheduled repeat of a scheduled start through', () => {
         const g = new RepeatGuard();
         g.spacing = 3;
-        g.noteStart('a', true);
-        g.noteStart('b', false);
-        g.noteStart('a', false);
-        g.noteStart('c', true);
+        g.noteStart('a', true, 0);
+        g.noteStart('b', false, 0);
+        g.noteStart('a', false, 0);
+        g.noteStart('c', true, 0);
         // 'c' last started from a schedule; 'a' last from a request.
-        expect(g.playlistShouldSkip('c', 9)).toBe(false);
-        expect(g.playlistShouldSkip('a', 9)).toBe(true);
+        expect(g.playlistShouldSkip('c', 9, 0)).toBe(false);
+        expect(g.playlistShouldSkip('a', 9, 0)).toBe(true);
     });
 });
 
@@ -116,6 +139,26 @@ describe('playlist repeat skip', () => {
             items: ['1', '2', '1', '3', '4', '5', '6', '7', '8'].map((id, i) => ({ id, sequence: i + 1 })),
         };
         expect(startsWithRequest(repeats, 3, '9')).toEqual(['1', '9', '2', '1', '3', '4']);
+    });
+
+    it('plays the song again the next day', () => {
+        const errs: string[] = [];
+        const plr = new PlayerRunState(bdate.getTime());
+        plr.setUpSequences(all9, [plof9], [schedule(plof9.id)], errs);
+        expect(errs).toEqual([]);
+        plr.repeatGuard.spacing = 3;
+        // Last night closed with a request for song 1.
+        plr.repeatGuard.noteStart('1', false, showStart - 20 * 3600 * 1000);
+        const logs = plr.readOutScheduleUntil(showStart + 25_000, 100);
+        const starts = logs.filter((l) => l.eventType === 'Sequence Started').map((l) => l.sequenceId!);
+        expect(starts).toEqual(['1', '2', '3']);
+        // The same request a minute before the show does hold song 1 back.
+        const plr2 = new PlayerRunState(bdate.getTime());
+        plr2.setUpSequences(all9, [plof9], [schedule(plof9.id)], errs);
+        plr2.repeatGuard.spacing = 3;
+        plr2.repeatGuard.noteStart('1', false, showStart - 60_000);
+        const logs2 = plr2.readOutScheduleUntil(showStart + 25_000, 100);
+        expect(logs2.filter((l) => l.eventType === 'Sequence Started').map((l) => l.sequenceId!)[0]).toBe('2');
     });
 
     it('predicts the skip without touching the live history', () => {

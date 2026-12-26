@@ -15,6 +15,19 @@ describe('repeatKeyFor', () => {
         expect(repeatKeyFor(a, 'title-artist')).not.toBe(repeatKeyFor(c, 'title-artist'));
         expect(repeatKeyFor(a, 'title')).toBe(repeatKeyFor(c, 'title'));
     });
+    it('ignores punctuation, spacing and accents', () => {
+        const key = (title: string, artist = 'x') => repeatKeyFor(seq('1', title, artist), 'title-artist');
+        expect(key("You're a mean one mr grinch")).toBe(key('Youre a Mean One, Mr. Grinch'));
+        expect(key('You’re a Mean One Mr Grinch')).toBe(key("You're a mean one mr grinch"));
+        expect(key('Jingle Bells')).toBe(key('JingleBells'));
+        expect(key('Feliz Navidad', 'José Feliciano')).toBe(key('Feliz Navidad', 'Jose Feliciano'));
+        expect(key('Mr. & Mrs. Claus')).toBe(key('Mr and Mrs Claus'));
+        // still different songs
+        expect(key('Carol of the Bells 1')).not.toBe(key('Carol of the Bells 2'));
+        expect(key('きよしこの夜')).not.toBe(key('ジングルベル'));
+        // nothing left to match on: the sequence itself
+        expect(repeatKeyFor(seq('7', '!!!', 'x'), 'title')).toBe('7');
+    });
     it('falls back to the id without a title, and to nothing without a sequence', () => {
         expect(repeatKeyFor(seq('9', '', 'x'), 'title')).toBe('9');
         expect(repeatKeyFor(undefined, 'title')).toBeUndefined();

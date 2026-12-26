@@ -823,6 +823,10 @@ export interface ViewerControlState {
      *  backend allowed; scheduled playlists pass over such a song too, with the
      *  spacing capped per playlist (`RepeatGuard`). 0 / absent = off. */
     minSongsBetweenRepeats?: number;
+    /** Hours after which a start no longer counts for that spacing, however few
+     *  songs have started since, so last night's closing songs are not "recent"
+     *  when tonight's show opens. 0 / absent = `RepeatGuard.DEFAULT_MAX_AGE_MS` (6 hours). */
+    repeatForgetHours?: number;
     /** What counts as the same song for that spacing: the one sequence, any
      *  take on the title by the artist (absent = this), or any take on the title. */
     repeatMatch?: 'exact' | 'title-artist' | 'title';
