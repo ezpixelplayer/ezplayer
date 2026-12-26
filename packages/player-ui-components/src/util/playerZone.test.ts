@@ -5,8 +5,10 @@ import {
     combineDateAndTime,
     epochFromPlayerWallDate,
     playerWallDate,
+    ruleEndDay,
     scheduleDateOfDay,
     scheduleDay,
+    scheduleDayFields,
 } from './playerZone';
 import { buildMoveOrCopySchedule, findScheduleConflicts } from './scheduleDragDrop';
 import { generateDailyOccurrences } from './scheduleRecurrence';
@@ -40,7 +42,7 @@ describe('playerZone', () => {
         expect(epochFromPlayerWallDate(new Date(ms))).toBe(ms);
         const day = new Date(2026, 11, 24);
         expect(scheduleDateOfDay(day)).toBe(day.getTime());
-        expect(scheduleDay(day.getTime()).getTime()).toBe(day.getTime());
+        expect(scheduleDay({ date: day.getTime() }).getTime()).toBe(day.getTime());
     });
 
     it('shows the player wall clock in a wall date, and back', () => {
@@ -57,7 +59,7 @@ describe('playerZone', () => {
         const picked = new Date(2026, 11, 24); // the calendar cell the user clicked
         for (const zone of [LA, AKL]) {
             const date = scheduleDateOfDay(picked, zone);
-            expect(scheduleDay(date, zone).getTime()).toBe(picked.getTime());
+            expect(scheduleDay({ date }, zone).getTime()).toBe(picked.getTime());
             const times = getScheduleTimes({ ...base, date }, zone);
             const start = playerWallDate(times.startTimeMS, zone);
             expect([start.getDate(), start.getHours()]).toEqual([24, 18]);
@@ -69,8 +71,20 @@ describe('playerZone', () => {
     it('places a day saved in the browser zone where the player will play it', () => {
         // Saved the old way, as the browser's midnight of the 24th; for Los Angeles that is still the 23rd.
         const legacy = new Date(2026, 11, 24).getTime();
-        expect(scheduleDay(legacy, LA).getDate()).toBe(23);
-        expect(scheduleDay(legacy, AKL).getDate()).toBe(24);
+        expect(scheduleDay({ date: legacy }, LA).getDate()).toBe(23);
+        expect(scheduleDay({ date: legacy }, AKL).getDate()).toBe(24);
+    });
+
+    it('reads a named day as that day wherever it was saved', () => {
+        const picked = new Date(2026, 11, 24);
+        // Saved with no player zone known: the epoch is the browser's midnight, the day is still named.
+        const saved = { ...base, ...scheduleDayFields(picked) };
+        expect(saved).toMatchObject({ day: '2026-12-24', date: picked.getTime() });
+        for (const zone of [undefined, LA, AKL]) {
+            expect(scheduleDay(saved, zone).getTime()).toBe(picked.getTime());
+            const start = playerWallDate(getScheduleTimes(saved, zone).startTimeMS, zone);
+            expect([start.getDate(), start.getHours()]).toEqual([24, 18]);
+        }
     });
 
     it('combines a wall day and a time on the player clock', () => {
@@ -84,14 +98,19 @@ describe('playerZone', () => {
 describe('calendar edits in the player zone', () => {
     it('generates a repeating series on the picked days', () => {
         const series = generateDailyOccurrences(new Date(2026, 11, 24), new Date(2026, 11, 26), { ...base }, AKL);
-        expect(series.map((s) => scheduleDay(s.date, AKL).getDate())).toEqual([24, 25, 26]);
+        expect(series.map((s) => scheduleDay(s, AKL).getDate())).toEqual([24, 25, 26]);
+        expect(series.map((s) => s.day)).toEqual(['2026-12-24', '2026-12-25', '2026-12-26']);
         expect(series.map((s) => s.id)).toEqual(['s1-2026-12-24', 's1-2026-12-25', 's1-2026-12-26']);
-        expect(scheduleDay(series[0].recurrenceRule!.endDate!, AKL).getDate()).toBe(26);
+        expect(ruleEndDay(series[0].recurrenceRule!, AKL).getDate()).toBe(26);
+        expect(series[0].recurrenceRule).toMatchObject({ startDay: '2026-12-24', endDay: '2026-12-26' });
     });
 
     it('moves a schedule to the dropped day', () => {
         const moved = buildMoveOrCopySchedule({ ...base }, new Date(2026, 11, 27), 'move', LA);
         expect(moved.date).toBe(Date.UTC(2026, 11, 27, 8));
+        expect(moved.day).toBe('2026-12-27');
+        const again = buildMoveOrCopySchedule(moved, new Date(2026, 11, 29), 'copy', LA);
+        expect([again.day, scheduleDay(again, LA).getDate()]).toEqual(['2026-12-29', 29]);
     });
 
     it('finds conflicts among schedules on the same player day', () => {

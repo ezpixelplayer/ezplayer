@@ -8,7 +8,7 @@ import { SchedulePreviewSettings } from '../../types/SchedulePreviewTypes';
 import { generateSchedulePreview } from '../../util/schedulePreviewUtils';
 import { playerWallDate } from '../../util/playerZone';
 import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
-import { startOfDayIn } from '@ezplayer/ezplayer-core';
+import { type ScheduledPlaylist, epochFromWallTime, getScheduleDay, startOfDayIn } from '@ezplayer/ezplayer-core';
 import { DEFAULT_SCHEDULE_PREVIEW_MAX_EVENTS } from '../../constants/schedulePreviewConstants';
 import GraphForSchedule from '../schedule-preview/GraphForSchedule';
 import { NowPlayingCard } from './NowPlayingCard';
@@ -202,10 +202,11 @@ const TimelineView = () => {
 
     // Filter and process schedules for today and tomorrow
     const upcomingSchedules = useMemo(() => {
-        return schedules.filter((sch: { date: number; scheduleType?: string }) => {
-            return sch.date >= startTime && sch.date <= endTime;
+        return schedules.filter((sch: ScheduledPlaylist) => {
+            const dayStart = epochFromWallTime(getScheduleDay(sch, timeZone), timeZone);
+            return dayStart >= startTime && dayStart <= endTime;
         });
-    }, [schedules, startTime, endTime]);
+    }, [schedules, startTime, endTime, timeZone]);
 
     // Separate schedules into background and main
     const { backgroundSchedules, mainSchedules } = useMemo(() => {

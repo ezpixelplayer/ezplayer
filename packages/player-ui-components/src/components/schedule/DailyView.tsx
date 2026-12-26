@@ -47,7 +47,7 @@ const DailyView: React.FC<DailyViewProps> = ({
 
         scheduledPlaylists.forEach((playlist) => {
             try {
-                const scheduleDate = scheduleDay(playlist.date, timeZone);
+                const scheduleDate = scheduleDay(playlist, timeZone);
                 if (isSameDay(scheduleDate, currentDate)) {
                     const [hour] = playlist.fromTime.split(':').map(Number);
                     if (!hasEvents || hour < earliestHour) {
@@ -184,7 +184,7 @@ const DailyView: React.FC<DailyViewProps> = ({
                                         .filter((schedule) => {
                                             try {
                                                 // Convert timestamp to Date object
-                                                const scheduleDate = scheduleDay(schedule.date, timeZone);
+                                                const scheduleDate = scheduleDay(schedule, timeZone);
 
                                                 if (!isSameDay(scheduleDate, currentDate)) return false;
 

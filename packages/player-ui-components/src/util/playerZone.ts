@@ -9,7 +9,10 @@
  * which case all of this is the identity.
  */
 
-import { epochFromWallTime, wallTimeAt } from '@ezplayer/ezplayer-core';
+import { type ScheduledPlaylist, epochFromWallTime, getScheduleDay, wallTimeAt } from '@ezplayer/ezplayer-core';
+import { format } from 'date-fns';
+
+type RecurrenceRule = NonNullable<ScheduledPlaylist['recurrenceRule']>;
 
 /** The player's wall clock at the instant `ms`, as a wall date. */
 export function playerWallDate(ms: number, timeZone?: string): Date {
@@ -36,15 +39,42 @@ export function epochFromPlayerWallDate(wall: Date, timeZone?: string): number {
     );
 }
 
-/** The calendar day a schedule's `date` falls on for the player, as a wall date at midnight. */
-export function scheduleDay(date: number, timeZone?: string): Date {
-    const w = wallTimeAt(date, timeZone);
-    return new Date(w.year, w.month - 1, w.day);
+/** The calendar day a schedule is for on the player's clock, as a wall date at midnight. */
+export function scheduleDay(sched: { date: number; day?: string }, timeZone?: string): Date {
+    const d = getScheduleDay(sched, timeZone);
+    return new Date(d.year, d.month - 1, d.day);
 }
 
-/** The `date` to store for a calendar day: the player's midnight starting it. */
+export function ruleStartDay(rule: RecurrenceRule, timeZone?: string): Date {
+    return scheduleDay({ date: rule.startDate, day: rule.startDay }, timeZone);
+}
+
+export function ruleEndDay(rule: RecurrenceRule, timeZone?: string): Date {
+    return scheduleDay({ date: rule.endDate, day: rule.endDay }, timeZone);
+}
+
+/** The epoch form of a calendar day: the player's midnight starting it. */
 export function scheduleDateOfDay(day: Date, timeZone?: string): number {
     return epochFromWallTime({ year: day.getFullYear(), month: day.getMonth() + 1, day: day.getDate() }, timeZone);
+}
+
+/** What a schedule stores for a calendar day. */
+export function scheduleDayFields(day: Date, timeZone?: string): { date: number; day: string } {
+    return { date: scheduleDateOfDay(day, timeZone), day: format(day, 'yyyy-MM-dd') };
+}
+
+/** What a repeat rule stores for its first and last days. */
+export function ruleDayFields(
+    start: Date,
+    end: Date,
+    timeZone?: string,
+): Pick<RecurrenceRule, 'startDate' | 'endDate' | 'startDay' | 'endDay'> {
+    return {
+        startDate: scheduleDateOfDay(start, timeZone),
+        endDate: scheduleDateOfDay(end, timeZone),
+        startDay: format(start, 'yyyy-MM-dd'),
+        endDay: format(end, 'yyyy-MM-dd'),
+    };
 }
 
 /** The player's wall clock now, as a wall date. */

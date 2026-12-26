@@ -11,7 +11,7 @@ import type {
 } from '../types/DataTypes';
 import { DEFAULT_REPEAT_MATCH, repeatKeyFor, type RepeatMatch } from './repeatMatch';
 import { isSequencePlayable } from './seqFilter';
-import { epochFromWallTime, wallTimeAt } from './zonedTime';
+import { type CalendarDay, epochFromWallTime, parseDayString, wallTimeAt } from './zonedTime';
 
 // Module goals:
 //   Deep understanding of the schedule - simulate a run
@@ -461,12 +461,23 @@ export function getPlaylistDurationMS(
 }
 
 /**
+ * The calendar day a schedule (or one end of a repeat rule) is for on the player's
+ * clock: the day string when there is one, else the day the epoch falls on in the zone.
+ */
+export function getScheduleDay(sched: { date: number; day?: string }, timeZone?: string): CalendarDay {
+    const named = parseDayString(sched.day);
+    if (named) return named;
+    const w = wallTimeAt(sched.date, timeZone);
+    return { year: w.year, month: w.month, day: w.day };
+}
+
+/**
  * When a schedule starts and ends. Its day and its "HH:MM" times (hours past 24 run
  * into later days) are wall-clock terms, read in `timeZone`: the player's zone, which
  * is this runtime's own when omitted.
  */
 export function getScheduleTimes(sched: ScheduledPlaylist, timeZone?: string) {
-    const day = wallTimeAt(sched.date, timeZone);
+    const day = getScheduleDay(sched, timeZone);
     const at = (timeString: string): number => {
         const [hour, minute, second = 0] = timeString.split(':').map(Number);
         return epochFromWallTime({ year: day.year, month: day.month, day: day.day, hour, minute, second }, timeZone);

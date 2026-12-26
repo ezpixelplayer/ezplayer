@@ -1,12 +1,14 @@
 import { afterAll, describe, expect, it } from 'vitest';
 
 import type { PlaylistRecord, ScheduledPlaylist, SequenceRecord } from '../src/types/DataTypes';
-import { getScheduleTimes, PlayerRunState } from '../src/util/schedulecomp';
+import { getScheduleDay, getScheduleTimes, PlayerRunState } from '../src/util/schedulecomp';
 import { findMatchingScheduleEntry } from '../src/util/SettingsScheduleUtils';
 import {
     epochFromWallTime,
     foreignTimeZone,
     forgetSystemTimeZone,
+    formatDayString,
+    parseDayString,
     startOfDayIn,
     wallTimeAt,
     zoneOffsetMinutes,
@@ -166,6 +168,38 @@ describe('schedule times in the player zone', () => {
         runIn(NY);
         expect(firstStart(AKL)).toBe(onPlayer);
         expect(firstStart()).not.toBe(onPlayer);
+    });
+});
+
+describe('a schedule with a named day', () => {
+    it('parses only real days', () => {
+        expect(parseDayString('2026-12-24')).toEqual({ year: 2026, month: 12, day: 24 });
+        expect(formatDayString({ year: 2026, month: 3, day: 7 })).toBe('2026-03-07');
+        for (const bad of ['2026-02-30', '2026-13-01', '2026-1-5', '2026-12-24T00:00', '', undefined, 20261224]) {
+            expect(parseDayString(bad)).toBeUndefined();
+        }
+    });
+
+    it('plays on the named day in any zone, whatever the epoch says', () => {
+        // The epoch is New York's midnight of the 24th, which is the 23rd in Los Angeles.
+        const date = Date.UTC(2026, 11, 24, 5);
+        const named = { ...sched(date, '18:00', '25:00'), day: '2026-12-24' };
+        for (const zone of ZONES) {
+            runIn(zone);
+            const t = getScheduleTimes(named);
+            expect(t.startTimeMS).toBe(new Date(2026, 11, 24, 18).getTime());
+            expect(t.endTimeMS).toBe(new Date(2026, 11, 25, 1).getTime());
+            runIn(zone === NY ? LA : NY);
+            expect(getScheduleTimes(named, zone)).toEqual(t);
+        }
+    });
+
+    it('falls back to the epoch when the day is missing or malformed', () => {
+        runIn(NY);
+        const date = Date.UTC(2026, 11, 24, 5);
+        expect(getScheduleDay({ date }, LA)).toEqual({ year: 2026, month: 12, day: 23 });
+        expect(getScheduleDay({ date, day: 'Christmas Eve' }, LA)).toEqual({ year: 2026, month: 12, day: 23 });
+        expect(getScheduleDay({ date }).day).toBe(24);
     });
 });
 

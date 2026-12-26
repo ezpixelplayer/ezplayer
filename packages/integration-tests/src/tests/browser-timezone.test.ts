@@ -74,6 +74,11 @@ describe('web UI from another time zone', () => {
         expect(page.zone).toBe(BROWSER_ZONE);
     });
 
+    it('the stored schedule names its day', async () => {
+        const native = await new FppClient(app.base).currentShow();
+        expect(native.schedule.map((s: { day?: string }) => s.day)).toEqual([ymd(today)]);
+    });
+
     it('the calendar shows the schedule on the player day', async () => {
         const page = await probePage<{ date: string; text: string }[]>({
             url: `${app.base}/schedule`,

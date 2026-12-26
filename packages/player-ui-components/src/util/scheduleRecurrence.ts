@@ -7,7 +7,7 @@
 
 import { ScheduledPlaylist } from '@ezplayer/ezplayer-core';
 import { eachDayOfInterval, format } from 'date-fns';
-import { scheduleDateOfDay } from './playerZone';
+import { ruleDayFields, scheduleDayFields } from './playerZone';
 
 export type RecurrenceOption = 'once' | 'daily' | 'selectedDays';
 
@@ -32,7 +32,7 @@ export const generateDailyOccurrences = (
         return [
             {
                 ...baseSchedule,
-                date: scheduleDateOfDay(startDate, timeZone),
+                ...scheduleDayFields(startDate, timeZone),
                 scheduleType: baseSchedule.scheduleType || 'main',
             } as ScheduledPlaylist,
         ];
@@ -50,14 +50,13 @@ export const generateDailyOccurrences = (
             ({
                 ...baseSchedule,
                 id: `${baseSchedule.id}-${format(date, 'yyyy-MM-dd')}`,
-                date: scheduleDateOfDay(date, timeZone),
+                ...scheduleDayFields(date, timeZone),
                 baseScheduleId: baseSchedule.id,
                 recurrence: 'daily' as RecurrenceOption,
                 scheduleType: baseSchedule.scheduleType || 'main',
                 recurrenceRule: {
                     frequency: 'daily',
-                    startDate: scheduleDateOfDay(startDate, timeZone),
-                    endDate: scheduleDateOfDay(endDate, timeZone),
+                    ...ruleDayFields(startDate, endDate, timeZone),
                 },
             }) as ScheduledPlaylist,
     );
@@ -74,7 +73,7 @@ export const generateSelectedDaysOccurrences = (
         return [
             {
                 ...baseSchedule,
-                date: scheduleDateOfDay(startDate, timeZone),
+                ...scheduleDayFields(startDate, timeZone),
                 scheduleType: baseSchedule.scheduleType || 'main',
             } as ScheduledPlaylist,
         ];
@@ -96,15 +95,14 @@ export const generateSelectedDaysOccurrences = (
             ({
                 ...baseSchedule,
                 id: `${baseSchedule.id}-${format(date, 'yyyy-MM-dd')}`,
-                date: scheduleDateOfDay(date, timeZone),
+                ...scheduleDayFields(date, timeZone),
                 baseScheduleId: baseSchedule.id,
                 recurrence: 'selectedDays' as RecurrenceOption,
                 scheduleType: baseSchedule.scheduleType || 'main',
                 recurrenceRule: {
                     frequency: 'weekly',
                     byWeekDay: selectedDays,
-                    startDate: scheduleDateOfDay(startDate, timeZone),
-                    endDate: scheduleDateOfDay(endDate, timeZone),
+                    ...ruleDayFields(startDate, endDate, timeZone),
                 },
             }) as ScheduledPlaylist,
     );

@@ -168,7 +168,7 @@ const DayCellDroppable: React.FC<DayCellDroppableProps> = ({
             </Box>
             <Box sx={{ mt: 1 }}>
                 {scheduledPlaylists
-                    .filter((schedule) => isSameDay(scheduleDay(schedule.date, timeZone), dayObj.date))
+                    .filter((schedule) => isSameDay(scheduleDay(schedule, timeZone), dayObj.date))
                     .map((playlist, playlistIndex, array) =>
                         renderScheduledPlaylist(playlist, playlistIndex, array),
                     )}

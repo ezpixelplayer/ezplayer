@@ -19,6 +19,29 @@ export interface WallTime {
     weekday: number;
 }
 
+/** A calendar day, in no particular zone. */
+export interface CalendarDay {
+    year: number;
+    /** 1-12 */
+    month: number;
+    day: number;
+}
+
+/** "YYYY-MM-DD" as a calendar day; undefined unless it is a real one. */
+export function parseDayString(s: unknown): CalendarDay | undefined {
+    const m = typeof s === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(s) : null;
+    if (!m) return undefined;
+    const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const u = new Date(Date.UTC(year, month - 1, day));
+    if (u.getUTCFullYear() !== year || u.getUTCMonth() !== month - 1 || u.getUTCDate() !== day) return undefined;
+    return { year, month, day };
+}
+
+export function formatDayString(d: CalendarDay): string {
+    const p = (n: number, w: number) => String(n).padStart(w, '0');
+    return `${p(d.year, 4)}-${p(d.month, 2)}-${p(d.day, 2)}`;
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
     let f = formatters.get(timeZone);

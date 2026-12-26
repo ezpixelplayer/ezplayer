@@ -92,7 +92,7 @@ const WeeklyDayColumn: React.FC<WeeklyDayColumnProps> = ({
                 {/* Scheduled playlists */}
                 {processScheduledPlaylists(
                     scheduledPlaylists
-                        .filter((schedule: ScheduledPlaylist) => isSameDay(scheduleDay(schedule.date, timeZone), day))
+                        .filter((schedule: ScheduledPlaylist) => isSameDay(scheduleDay(schedule, timeZone), day))
                         .sort((a: ScheduledPlaylist, b: ScheduledPlaylist) => {
                             const [hourA, minutesA] = a.fromTime.split(':').map(Number);
                             const [hourB, minutesB] = b.fromTime.split(':').map(Number);
@@ -180,7 +180,7 @@ const WeeklyView: React.FC<WeeklyViewProps> = ({
 
         scheduledPlaylists.forEach((playlist: ScheduledPlaylist) => {
             try {
-                const scheduleDate = scheduleDay(playlist.date, timeZone);
+                const scheduleDate = scheduleDay(playlist, timeZone);
                 if (days.some((day) => isSameDay(scheduleDate, day))) {
                     const [hour] = playlist.fromTime.split(':').map(Number);
                     if (!hasEvents || hour < earliestHour) {
