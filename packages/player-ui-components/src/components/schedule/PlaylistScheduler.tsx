@@ -2,11 +2,14 @@ import {
     PlaylistRecord,
     ScheduledPlaylist,
     getPlaylistDurationMS,
+    getScheduleTimes,
     getSeqTimesMS,
     isSequencePlayable,
     priorityToNumber,
 } from '@ezplayer/ezplayer-core';
-import { ToastMsgs, convertDateToMilliseconds, timestampToDate } from '@ezplayer/shared-ui-components';
+import { ToastMsgs, convertDateToMilliseconds } from '@ezplayer/shared-ui-components';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { scheduleDateOfDay, scheduleDay } from '../../util/playerZone';
 import { ScheduleChip, type CalendarViewMode } from './ScheduleChip/ScheduleChip';
 import { ScheduleColorPicker } from './ScheduleColorPicker/ScheduleColorPicker';
 import { ScheduleSectionPicker, type ScheduleSectionOption } from './ScheduleSectionPicker';
@@ -146,6 +149,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
     onOpenPreview,
 }) => {
     const theme = useTheme();
+    const timeZone = usePlayerTimeZone();
     const [currentDate, setCurrentDate] = useState(new Date());
     const [view, setView] = useState<'monthly' | 'weekly' | 'daily'>('monthly');
     const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -223,14 +227,6 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         conflictErrors: [],
     });
     const [activeDragSchedule, setActiveDragSchedule] = useState<ScheduledPlaylist | null>(null);
-
-    // Helper function to combine date and time into a timestamp
-    const combineDateAndTime = (date: Date, time: string) => {
-        const d = new Date(date);
-        const [hours, minutes] = time.split(':').map(Number);
-        d.setHours(hours ?? 0, minutes ?? 0, 0, 0);
-        return d.getTime();
-    };
 
     const [deleteDialogState, setDeleteDialogState] = useState<{
         open: boolean;
@@ -315,12 +311,12 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
         try {
             setSelectedSchedule(schedule);
             setIsLoopAutoEnabled(false);
-            const scheduleDate = timestampToDate(schedule.date);
+            const scheduleDate = scheduleDay(schedule.date, timeZone);
             setSelectedDate(scheduleDate);
 
             const seriesStartDate =
                 schedule.recurrenceRule?.startDate && ['daily', 'selectedDays'].includes(schedule.recurrence ?? '')
-                    ? timestampToDate(schedule.recurrenceRule.startDate)
+                    ? scheduleDay(schedule.recurrenceRule.startDate, timeZone)
                     : scheduleDate;
 
             setFormData((prev) => ({
@@ -342,7 +338,9 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                 recurrence: (schedule.recurrence as RecurrenceOption) || 'once',
                 selectedDays: schedule.recurrenceRule?.byWeekDay || [],
                 startDate: seriesStartDate,
-                endDate: schedule.recurrenceRule?.endDate ? timestampToDate(schedule.recurrenceRule.endDate) : null,
+                endDate: schedule.recurrenceRule?.endDate
+                    ? scheduleDay(schedule.recurrenceRule.endDate, timeZone)
+                    : null,
                 shuffle: schedule.shuffle ?? false,
                 loop: schedule.loop ?? false,
                 occurrences: prev.occurrences,
@@ -559,7 +557,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                         ...selectedSchedule, // Preserve original schedule properties
                         ...baseSchedule, // Override with new form data
                         id: selectedSchedule.id, // Keep the same ID
-                        date: convertDateToMilliseconds(selectedDate!), // Update to selected date
+                        date: scheduleDateOfDay(selectedDate!, timeZone), // Update to selected date
                         baseScheduleId: selectedSchedule.baseScheduleId || '', // Preserve baseScheduleId
                         // Keep the original recurrence type to maintain series relationship
                         recurrence: selectedSchedule.recurrence || 'once',
@@ -567,10 +565,15 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                     },
                 ];
             } else if (formData.recurrence === 'daily' && formData.endDate) {
-                schedulesToUpdateLocally = generateDailyOccurrences(startDateForGeneration, formData.endDate, {
-                    ...baseSchedule,
-                    baseScheduleId,
-                });
+                schedulesToUpdateLocally = generateDailyOccurrences(
+                    startDateForGeneration,
+                    formData.endDate,
+                    {
+                        ...baseSchedule,
+                        baseScheduleId,
+                    },
+                    timeZone,
+                );
             } else if (formData.recurrence === 'selectedDays' && formData.endDate) {
                 schedulesToUpdateLocally = generateSelectedDaysOccurrences(
                     startDateForGeneration,
@@ -580,6 +583,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                         ...baseSchedule,
                         baseScheduleId,
                     },
+                    timeZone,
                 );
             } else {
                 // 'once' - Single occurrence schedule
@@ -599,7 +603,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                     {
                         ...(baseSchedule as ScheduledPlaylist),
                         id: newId,
-                        date: convertDateToMilliseconds(startDateForGeneration),
+                        date: scheduleDateOfDay(startDateForGeneration, timeZone),
                         baseScheduleId: eventBaseId || '',
                         recurrence: 'once',
                         scheduleType: baseSchedule.scheduleType || 'main',
@@ -1301,7 +1305,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
 
     const renderScheduledPlaylist = (scheduleItem: ScheduledPlaylist) => {
         const selectedPlaylist = availablePlaylists.find((p) => p.id === scheduleItem.playlistId);
-        const sourceDateKey = format(timestampToDate(scheduleItem.date), 'yyyy-MM-dd');
+        const sourceDateKey = format(scheduleDay(scheduleItem.date, timeZone), 'yyyy-MM-dd');
         const canDrag = view !== 'daily' && isScheduleDragAllowed(scheduleItem, scheduledPlaylists);
 
         return (
@@ -1369,7 +1373,13 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
 
         if (!sourceSchedule || !destinationDate || !destinationDateKey) return;
 
-        const payload = buildDragOperationPayload(operation, sourceSchedule, destinationDate, scheduledPlaylists);
+        const payload = buildDragOperationPayload(
+            operation,
+            sourceSchedule,
+            destinationDate,
+            scheduledPlaylists,
+            timeZone,
+        );
         if (!payload) {
             ToastMsgs.showErrorMessage('This schedule change is not valid for the selected date.', {
                 theme: 'colored',
@@ -1394,7 +1404,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                   ],
         );
 
-        const conflictErrors = findScheduleConflicts(candidateSchedules, scheduledPlaylists, excludeIds);
+        const conflictErrors = findScheduleConflicts(candidateSchedules, scheduledPlaylists, excludeIds, timeZone);
         const hasConflict = conflictErrors.length > 0;
 
         if (hasConflict && !proceedAfterConflict) {
@@ -1534,11 +1544,9 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
             }
 
             // If priorities are equal, sort by start time
-            const startTimeA = combineDateAndTime(new Date(a.date), a.fromTime);
-            const startTimeB = combineDateAndTime(new Date(b.date), b.fromTime);
-            return startTimeA - startTimeB;
+            return getScheduleTimes(a, timeZone).startTimeMS - getScheduleTimes(b, timeZone).startTimeMS;
         });
-    }, [scheduledPlaylists]);
+    }, [scheduledPlaylists, timeZone]);
 
     return (
         <Paper
@@ -1712,7 +1720,7 @@ const PlaylistScheduler: React.FC<PlaylistSchedulerProps> = ({
                             resolvedPlaylistTitle={
                                 availablePlaylists.find((p) => p.id === activeDragSchedule.playlistId)?.title
                             }
-                            sourceDateKey={format(timestampToDate(activeDragSchedule.date), 'yyyy-MM-dd')}
+                            sourceDateKey={format(scheduleDay(activeDragSchedule.date, timeZone), 'yyyy-MM-dd')}
                             onScheduleClick={() => {
                                 /* overlay: ignore click */
                             }}

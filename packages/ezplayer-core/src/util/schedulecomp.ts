@@ -11,6 +11,7 @@ import type {
 } from '../types/DataTypes';
 import { DEFAULT_REPEAT_MATCH, repeatKeyFor, type RepeatMatch } from './repeatMatch';
 import { isSequencePlayable } from './seqFilter';
+import { epochFromWallTime, wallTimeAt } from './zonedTime';
 
 // Module goals:
 //   Deep understanding of the schedule - simulate a run
@@ -460,32 +461,19 @@ export function getPlaylistDurationMS(
 }
 
 /**
- * Get scheduled duration
- * (currently gross)
+ * When a schedule starts and ends. Its day and its "HH:MM" times (hours past 24 run
+ * into later days) are wall-clock terms, read in `timeZone`: the player's zone, which
+ * is this runtime's own when omitted.
  */
-export function getScheduleTimes(sched: ScheduledPlaylist) {
-    const baseDate = new Date(sched.date);
-
-    // Handle extended time format (e.g., 25:00, 26:30)
-    const parseExtendedTime = (timeString: string): Date => {
-        const [hours, minutes, seconds = 0] = timeString.split(':').map(Number);
-        const totalHours = hours;
-        const normalizedHours = totalHours % 24;
-        const daysOffset = Math.floor(totalHours / 24);
-
-        const resultDate = new Date(baseDate);
-        resultDate.setDate(resultDate.getDate() + daysOffset);
-        resultDate.setHours(normalizedHours, minutes, seconds, 0);
-
-        return resultDate;
+export function getScheduleTimes(sched: ScheduledPlaylist, timeZone?: string) {
+    const day = wallTimeAt(sched.date, timeZone);
+    const at = (timeString: string): number => {
+        const [hour, minute, second = 0] = timeString.split(':').map(Number);
+        return epochFromWallTime({ year: day.year, month: day.month, day: day.day, hour, minute, second }, timeZone);
     };
-
-    const startDate = parseExtendedTime(sched.fromTime);
-    const untilDate = parseExtendedTime(sched.toTime);
-
     return {
-        startTimeMS: startDate.getTime(),
-        endTimeMS: untilDate.getTime(), // This can be ignored in many cases (calculated)
+        startTimeMS: at(sched.fromTime),
+        endTimeMS: at(sched.toTime), // This can be ignored in many cases (calculated)
     };
 }
 
@@ -497,10 +485,14 @@ export function getStartEveryMS(sched: ScheduledPlaylist): number {
 }
 
 /** The first start of a "start every" schedule at or after `atOrAfter`; undefined once none is left. */
-export function getNextStartEverySlot(sched: ScheduledPlaylist, atOrAfter: number): number | undefined {
+export function getNextStartEverySlot(
+    sched: ScheduledPlaylist,
+    atOrAfter: number,
+    timeZone?: string,
+): number | undefined {
     const every = getStartEveryMS(sched);
     if (!every) return undefined;
-    const { startTimeMS, endTimeMS } = getScheduleTimes(sched);
+    const { startTimeMS, endTimeMS } = getScheduleTimes(sched, timeZone);
     const k = Math.max(0, Math.ceil((atOrAfter - startTimeMS) / every));
     const slot = startTimeMS + k * every;
     return slot < endTimeMS ? slot : undefined;
@@ -1511,7 +1503,14 @@ export class PlayerRunState {
         this.repeatGuard.setKeyOf((seqId) => repeatKeyFor(this.sequencesById.get(seqId), this.matchSetting) ?? seqId);
     }
 
-    constructor(currentTime: number) {
+    /**
+     * `timeZone`: the zone the schedule's days and times are read in. Omitted on the
+     * player, whose own zone it is; a simulation elsewhere passes the player's.
+     */
+    constructor(
+        currentTime: number,
+        readonly timeZone?: string,
+    ) {
         this.currentTime = currentTime;
     }
 
@@ -1519,7 +1518,7 @@ export class PlayerRunState {
      *  but shares reference data (sequences, playlists, schedules) which are not
      *  altered during readahead. The returned copy can be advanced independently. */
     snapshot(): PlayerRunState {
-        const copy = new PlayerRunState(this.currentTime);
+        const copy = new PlayerRunState(this.currentTime, this.timeZone);
 
         // Clone stack entries (each tracks cursor position into read-only PlaybackItems)
         copy.stack = this.stack.map((e) => e.clone());
@@ -1589,7 +1588,9 @@ export class PlayerRunState {
             .map((s) => {
                 return { ...s };
             });
-        this.schedules.sort((a, b) => getScheduleTimes(a).startTimeMS - getScheduleTimes(b).startTimeMS);
+        this.schedules.sort(
+            (a, b) => getScheduleTimes(a, this.timeZone).startTimeMS - getScheduleTimes(b, this.timeZone).startTimeMS,
+        );
         this.schedulesById = scheduleToMap(this.schedules, errs, this.playlistsById);
     }
 
@@ -1647,7 +1648,7 @@ export class PlayerRunState {
                 entry.schedEndTime = entry.item.schedEnd;
                 continue;
             }
-            const times = getScheduleTimes(sched);
+            const times = getScheduleTimes(sched, this.timeZone);
             if (times.startTimeMS !== entry.item.baseStart) continue; // start moved → reload
             // A graceful stop works by bringing the end in; the schedule's own end must not undo it.
             if (this.stoppedIds.has(entry.item.itemId)) continue;
@@ -1723,7 +1724,7 @@ export class PlayerRunState {
 
     /** `slotStart`: the start of this pass of a "start every" schedule, when it is not the first. */
     #populatePlaybackScheduleItem(sc: PlaybackItem, s: ScheduledPlaylist, slotStart?: number) {
-        const times = getScheduleTimes(s);
+        const times = getScheduleTimes(s, this.timeZone);
         sc.itemType = 'Scheduled';
         sc.priorityTier = priorityToNumber[s.priority ?? 'medium'];
         sc.baseStart = times.startTimeMS;
@@ -1869,7 +1870,7 @@ export class PlayerRunState {
         const itemsToAdd: ScheduledPlaylist[] = [];
         for (const s of this.schedules) {
             if (s.deleted) continue;
-            const times = getScheduleTimes(s);
+            const times = getScheduleTimes(s, this.timeZone);
             if (times.startTimeMS >= end) break;
             if (times.endTimeMS <= start) continue;
             itemsToAdd.push(s);
@@ -1879,7 +1880,7 @@ export class PlayerRunState {
         for (const s of itemsToAdd) {
             if (this.isAlreadyLoaded(s.id)) continue;
 
-            const times = getScheduleTimes(s);
+            const times = getScheduleTimes(s, this.timeZone);
 
             if (times.endTimeMS <= this.currentTime) {
                 continue;
@@ -1889,7 +1890,7 @@ export class PlayerRunState {
             // after an edit) part way through never adds a start of its own.
             let slot: number | undefined = undefined;
             if (getStartEveryMS(s)) {
-                slot = getNextStartEverySlot(s, this.currentTime);
+                slot = getNextStartEverySlot(s, this.currentTime, this.timeZone);
                 if (slot === undefined) continue;
             }
 
@@ -1924,7 +1925,7 @@ export class PlayerRunState {
         if (this.isAlreadyLoaded(ended.itemId)) return; // includes stopped by hand
         const s = this.schedulesById.get(ended.scheduleId);
         if (!s) return;
-        const slot = getNextStartEverySlot(s, Math.max(this.currentTime, ended.schedStart + 1));
+        const slot = getNextStartEverySlot(s, Math.max(this.currentTime, ended.schedStart + 1), this.timeZone);
         if (slot === undefined) return;
 
         const pi = new PlaybackItem();

@@ -3,7 +3,8 @@ import { isSameDay } from 'date-fns';
 import { Typography, styled } from '@mui/material';
 import { Box } from '../box/Box';
 import { ScheduledPlaylist } from '@ezplayer/ezplayer-core';
-import { timestampToDate } from '@ezplayer/shared-ui-components';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { scheduleDay } from '../../util/playerZone';
 import { formatDateStandard } from '../../util/dateUtils';
 
 interface DailyViewProps {
@@ -35,6 +36,7 @@ const DailyView: React.FC<DailyViewProps> = ({
     renderScheduledPlaylist,
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    const timeZone = usePlayerTimeZone();
 
     useEffect(() => {
         if (!containerRef.current) return;
@@ -45,7 +47,7 @@ const DailyView: React.FC<DailyViewProps> = ({
 
         scheduledPlaylists.forEach((playlist) => {
             try {
-                const scheduleDate = timestampToDate(playlist.date);
+                const scheduleDate = scheduleDay(playlist.date, timeZone);
                 if (isSameDay(scheduleDate, currentDate)) {
                     const [hour] = playlist.fromTime.split(':').map(Number);
                     if (!hasEvents || hour < earliestHour) {
@@ -64,7 +66,7 @@ const DailyView: React.FC<DailyViewProps> = ({
             top: scrollPosition,
             behavior: 'smooth',
         });
-    }, [scheduledPlaylists, currentDate]);
+    }, [scheduledPlaylists, currentDate, timeZone]);
 
     const processScheduledPlaylists = (playlists: ScheduledPlaylist[]) => {
         // Group overlapping playlists
@@ -182,7 +184,7 @@ const DailyView: React.FC<DailyViewProps> = ({
                                         .filter((schedule) => {
                                             try {
                                                 // Convert timestamp to Date object
-                                                const scheduleDate = timestampToDate(schedule.date);
+                                                const scheduleDate = scheduleDay(schedule.date, timeZone);
 
                                                 if (!isSameDay(scheduleDate, currentDate)) return false;
 

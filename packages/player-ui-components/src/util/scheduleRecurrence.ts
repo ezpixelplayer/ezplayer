@@ -6,8 +6,8 @@
  */
 
 import { ScheduledPlaylist } from '@ezplayer/ezplayer-core';
-import { convertDateToMilliseconds } from '@ezplayer/shared-ui-components';
 import { eachDayOfInterval, format } from 'date-fns';
+import { scheduleDateOfDay } from './playerZone';
 
 export type RecurrenceOption = 'once' | 'daily' | 'selectedDays';
 
@@ -21,16 +21,18 @@ export const DAY_NAME_TO_INDEX: { [key: string]: number } = {
     Sat: 6,
 };
 
+/** Days are calendar days as wall dates; `timeZone` is the player's when it is not the browser's. */
 export const generateDailyOccurrences = (
     startDate: Date,
     endDate: Date | null,
     baseSchedule: Partial<ScheduledPlaylist>,
+    timeZone?: string,
 ): ScheduledPlaylist[] => {
     if (!endDate) {
         return [
             {
                 ...baseSchedule,
-                date: convertDateToMilliseconds(startDate),
+                date: scheduleDateOfDay(startDate, timeZone),
                 scheduleType: baseSchedule.scheduleType || 'main',
             } as ScheduledPlaylist,
         ];
@@ -48,14 +50,14 @@ export const generateDailyOccurrences = (
             ({
                 ...baseSchedule,
                 id: `${baseSchedule.id}-${format(date, 'yyyy-MM-dd')}`,
-                date: convertDateToMilliseconds(date),
+                date: scheduleDateOfDay(date, timeZone),
                 baseScheduleId: baseSchedule.id,
                 recurrence: 'daily' as RecurrenceOption,
                 scheduleType: baseSchedule.scheduleType || 'main',
                 recurrenceRule: {
                     frequency: 'daily',
-                    startDate: convertDateToMilliseconds(startDate),
-                    endDate: convertDateToMilliseconds(endDate),
+                    startDate: scheduleDateOfDay(startDate, timeZone),
+                    endDate: scheduleDateOfDay(endDate, timeZone),
                 },
             }) as ScheduledPlaylist,
     );
@@ -66,12 +68,13 @@ export const generateSelectedDaysOccurrences = (
     endDate: Date | null,
     selectedDays: string[],
     baseSchedule: Partial<ScheduledPlaylist>,
+    timeZone?: string,
 ): ScheduledPlaylist[] => {
     if (!endDate || selectedDays.length === 0) {
         return [
             {
                 ...baseSchedule,
-                date: convertDateToMilliseconds(startDate),
+                date: scheduleDateOfDay(startDate, timeZone),
                 scheduleType: baseSchedule.scheduleType || 'main',
             } as ScheduledPlaylist,
         ];
@@ -93,15 +96,15 @@ export const generateSelectedDaysOccurrences = (
             ({
                 ...baseSchedule,
                 id: `${baseSchedule.id}-${format(date, 'yyyy-MM-dd')}`,
-                date: convertDateToMilliseconds(date),
+                date: scheduleDateOfDay(date, timeZone),
                 baseScheduleId: baseSchedule.id,
                 recurrence: 'selectedDays' as RecurrenceOption,
                 scheduleType: baseSchedule.scheduleType || 'main',
                 recurrenceRule: {
                     frequency: 'weekly',
                     byWeekDay: selectedDays,
-                    startDate: convertDateToMilliseconds(startDate),
-                    endDate: convertDateToMilliseconds(endDate),
+                    startDate: scheduleDateOfDay(startDate, timeZone),
+                    endDate: scheduleDateOfDay(endDate, timeZone),
                 },
             }) as ScheduledPlaylist,
     );

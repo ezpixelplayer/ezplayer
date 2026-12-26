@@ -21,6 +21,8 @@ import {
 import { Box } from '../box/Box';
 import { format } from 'date-fns';
 import React, { useState, useEffect, useMemo } from 'react';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { playerWallDate } from '../../util/playerZone';
 import { v4 as uuidv4 } from 'uuid';
 import type { SxProps, Theme } from '@mui/material';
 
@@ -82,10 +84,11 @@ function severityToSectionSurfaceSx(severity: ControllerStatusSeverity): SxProps
     };
 }
 
-const formatTime = (timestamp?: number | string) => {
+/** A date and time on the player's clock. */
+const formatTime = (timestamp?: number | string, timeZone?: string) => {
     if (!timestamp) return '—';
     const ts = typeof timestamp === 'string' ? Date.parse(timestamp) : timestamp;
-    const date = new Date(ts);
+    const date = playerWallDate(ts, timeZone);
 
     return format(date, 'dd-MMM-yyyy HH:mm:ss');
 };
@@ -99,6 +102,7 @@ export interface ShowStatusScreenProps {
 
 export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }: ShowStatusScreenProps) => {
     const theme = useTheme();
+    const timeZone = usePlayerTimeZone();
     const [statsDialogOpen, setStatsDialogOpen] = useState(false);
     const [detailOpen, setDetailOpen] = useState(false);
     /** Per-controller accordion: omitted index defaults to expanded (matches prior “always open” behavior). */
@@ -310,7 +314,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                 </Typography>
                                 <Typography variant="body1">Type: {player.ptype}</Typography>
                                 <Typography variant="body1">
-                                    Last Checkin: {formatTime(player.reported_time)}
+                                    Last Checkin: {formatTime(player.reported_time, timeZone)}
                                 </Typography>
                                 {player.ptype === 'EZP' && (
                                     <Box sx={{ my: 1 }}>
@@ -341,7 +345,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                     <>
                                         <Typography variant="body2">Now Playing: {player.now_playing.title}</Typography>
                                         <Typography variant="body2">
-                                            Until: {formatTime(player.now_playing.until)}
+                                            Until: {formatTime(player.now_playing.until, timeZone)}
                                         </Typography>
                                     </>
                                 )}
@@ -351,7 +355,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                             Background: {player.background_now_playing.title}
                                         </Typography>
                                         <Typography variant="body2">
-                                            Until: {formatTime(player.background_now_playing.until)}
+                                            Until: {formatTime(player.background_now_playing.until, timeZone)}
                                         </Typography>
                                     </>
                                 )}
@@ -376,7 +380,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                                         {seq.title}
                                                     </Typography>
                                                     <Typography variant="caption" color="text.secondary">
-                                                        Starts: {formatTime(seq.at ?? 0)}
+                                                        Starts: {formatTime(seq.at ?? 0, timeZone)}
                                                     </Typography>
                                                 </Box>
                                             ))}
@@ -404,7 +408,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                                         {show.title}
                                                     </Typography>
                                                     <Typography variant="caption" color="text.secondary">
-                                                        Starts: {formatTime(show.at ?? 0)}
+                                                        Starts: {formatTime(show.at ?? 0, timeZone)}
                                                     </Typography>
                                                 </Box>
                                             ))}
@@ -572,7 +576,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                     Content & Schedule
                                 </Typography>
                                 <Typography variant="body1">
-                                    Sequence Sync: {formatTime(content.sequence_sync_time)}
+                                    Sequence Sync: {formatTime(content.sequence_sync_time, timeZone)}
                                 </Typography>
                                 <Typography variant="body1">Sequences: {content.n_sequences ?? '—'}</Typography>
                                 <Typography variant="body1">
@@ -604,7 +608,7 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                     </Box>
                                 )}
                                 <Typography variant="body1">
-                                    Schedule Sync: {formatTime(content.schedule_sync_time)}
+                                    Schedule Sync: {formatTime(content.schedule_sync_time, timeZone)}
                                 </Typography>
                                 <Typography variant="body1">Schedules: {content.n_schedules ?? '—'}</Typography>
                             </CardContent>
@@ -837,7 +841,8 @@ export const ShowStatusScreen = ({ title, statusArea, allowTestControls = true }
                                                             {ctrl.reported_time && (
                                                                 <Grid item xs={12}>
                                                                     <Typography variant="body2" color="text.secondary">
-                                                                        Last Reported: {formatTime(ctrl.reported_time)}
+                                                                        Last Reported:{' '}
+                                                                        {formatTime(ctrl.reported_time, timeZone)}
                                                                     </Typography>
                                                                 </Grid>
                                                             )}

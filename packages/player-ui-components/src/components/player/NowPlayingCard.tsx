@@ -15,6 +15,8 @@ import { Box } from '../box/Box';
 import { PlayerPStatusContent, isPlaybackActive, resolveAudioOutputDevice } from '@ezplayer/ezplayer-core';
 import { VolumeOff, VolumeUp, Refresh, Tune, Close, WarningAmber, QueueMusic, Brightness6 } from '@mui/icons-material';
 import { useState } from 'react';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { playerWallDate } from '../../util/playerZone';
 import { useDispatch, useSelector } from 'react-redux';
 import { callImmediateCommand } from '../../store/slices/RuntimeStore';
 import { AppDispatch, RootState } from '../../store/Store';
@@ -36,10 +38,11 @@ interface NowPlayingCardProps {
     allowStopControls?: boolean;
 }
 
-const formatTime = (timestamp?: number | string) => {
+/** A time of day on the player's clock. */
+const formatTime = (timestamp?: number | string, timeZone?: string) => {
     if (!timestamp) return '—';
     const ts = typeof timestamp === 'string' ? Date.parse(timestamp) : timestamp;
-    const date = new Date(ts);
+    const date = playerWallDate(ts, timeZone);
     return date.toLocaleString('en-GB', {
         hour: '2-digit',
         minute: '2-digit',
@@ -57,6 +60,7 @@ export const NowPlayingCard = ({
 }: NowPlayingCardProps) => {
     // Hooks must precede the ptype early-return to keep call order stable.
     const dispatch = useDispatch<AppDispatch>();
+    const timeZone = usePlayerTimeZone();
     const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
     const [detailOpen, setDetailOpen] = useState(false);
     const [brightnessSettingsOpen, setBrightnessSettingsOpen] = useState(false);
@@ -291,7 +295,7 @@ export const NowPlayingCard = ({
                         </Typography>
                         {player.now_playing?.until && (
                             <Typography variant="caption" color="text.secondary">
-                                Until: {formatTime(player.now_playing?.until)}
+                                Until: {formatTime(player.now_playing?.until, timeZone)}
                             </Typography>
                         )}
                     </Box>
@@ -327,12 +331,12 @@ export const NowPlayingCard = ({
                         </Typography>
                         {backgroundNotStarted && backgroundItem?.at ? (
                             <Typography variant="caption" color="text.secondary">
-                                Starts: {formatTime(backgroundItem.at)}
+                                Starts: {formatTime(backgroundItem.at, timeZone)}
                             </Typography>
                         ) : (
                             backgroundItem?.until && (
                                 <Typography variant="caption" color="text.secondary">
-                                    Until: {formatTime(backgroundItem.until)}
+                                    Until: {formatTime(backgroundItem.until, timeZone)}
                                 </Typography>
                             )
                         )}
@@ -364,7 +368,7 @@ export const NowPlayingCard = ({
                         </Typography>
                         {player?.upcoming?.[0].at && (
                             <Typography variant="caption" color="text.secondary">
-                                Starts: {formatTime(player?.upcoming?.[0].at)}
+                                Starts: {formatTime(player?.upcoming?.[0].at, timeZone)}
                             </Typography>
                         )}
                     </Box>

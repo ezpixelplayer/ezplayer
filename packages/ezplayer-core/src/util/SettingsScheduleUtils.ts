@@ -9,16 +9,15 @@ import {
     VolumeScheduleEntry,
 } from '../types/DataTypes';
 import { hasViewerControlBackend, viewerControlSchedule } from './viewerControlBackends';
+import { wallTimeAt } from './zonedTime';
 
 const MINUTES_PER_DAY = 24 * 60;
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
 
-// Date -> minutes since start of local week (Sunday 00:00)
-function getMinutesOfWeek(date: Date): number {
-    const day = date.getDay(); // 0 = Sunday, 6 = Saturday (local time)
-    const hours = date.getHours();
-    const minutes = date.getMinutes();
-    return day * MINUTES_PER_DAY + hours * 60 + minutes;
+// Date -> minutes since start of the week (Sunday 00:00) on the zone's wall clock
+function getMinutesOfWeek(date: Date, timeZone?: string): number {
+    const w = wallTimeAt(date.getTime(), timeZone);
+    return w.weekday * MINUTES_PER_DAY + w.hour * 60 + w.minute;
 }
 
 // "HH:MM" (HH can be up to 168) -> minutes
@@ -115,14 +114,16 @@ function scheduleEntryMatchesNow<T extends BaseScheduleEntry>(entry: T, nowMinut
 /**
  * Find the applicable schedule entry at the given time.
  * Later entries in the array have higher priority.
+ * Days and times are the player's wall clock: `timeZone` is its zone, this runtime's own when omitted.
  */
 export function findMatchingScheduleEntry<T extends BaseScheduleEntry>(
     entries: T[] | undefined,
     now: Date = new Date(),
+    timeZone?: string,
 ): T | null {
     if (!entries?.length) return null;
 
-    const nowMinutes = getMinutesOfWeek(now);
+    const nowMinutes = getMinutesOfWeek(now, timeZone);
 
     // later entries should win, so iterate from the end
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -139,30 +140,33 @@ export function getActiveViewerControlSchedule(
     viewerControl: ViewerControlState,
     backend: ViewerControlBackend,
     now: Date = new Date(),
+    timeZone?: string,
 ): ViewerControlScheduleEntry | null {
     if (!hasViewerControlBackend(viewerControl, backend)) {
         return null;
     }
 
-    return findMatchingScheduleEntry(viewerControlSchedule(viewerControl, backend), now);
+    return findMatchingScheduleEntry(viewerControlSchedule(viewerControl, backend), now, timeZone);
 }
 
 export function getActiveBrightnessSchedule(
     brightnessControl: BrightnessControlState,
     now: Date = new Date(),
+    timeZone?: string,
 ): BrightnessScheduleEntry | null {
     if (!brightnessControl.schedule?.length) {
         return null;
     }
-    return findMatchingScheduleEntry(brightnessControl.schedule, now);
+    return findMatchingScheduleEntry(brightnessControl.schedule, now, timeZone);
 }
 
 export function getActiveVolumeSchedule(
     volumeControl: VolumeControlState,
     now: Date = new Date(),
+    timeZone?: string,
 ): VolumeScheduleEntry | null {
     if (!volumeControl.schedule?.length) {
         return null;
     }
-    return findMatchingScheduleEntry(volumeControl.schedule, now);
+    return findMatchingScheduleEntry(volumeControl.schedule, now, timeZone);
 }

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { useDroppable } from '@dnd-kit/core';
 import { startOfWeek, addDays, format, isSameDay } from 'date-fns';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { playerNowWallDate, scheduleDay } from '../../util/playerZone';
 import { Typography, styled } from '@mui/material';
 import { Box } from '../box/Box';
 import { ScheduledPlaylist } from '@ezplayer/ezplayer-core';
@@ -54,6 +56,7 @@ const WeeklyDayColumn: React.FC<WeeklyDayColumnProps> = ({
     processScheduledPlaylists,
     dayErrorKeys,
 }) => {
+    const timeZone = usePlayerTimeZone();
     const dateKey = format(day, 'yyyy-MM-dd');
     const hasError = Boolean(dayErrorKeys?.[dateKey]);
 
@@ -89,7 +92,7 @@ const WeeklyDayColumn: React.FC<WeeklyDayColumnProps> = ({
                 {/* Scheduled playlists */}
                 {processScheduledPlaylists(
                     scheduledPlaylists
-                        .filter((schedule: ScheduledPlaylist) => isSameDay(new Date(schedule.date), day))
+                        .filter((schedule: ScheduledPlaylist) => isSameDay(scheduleDay(schedule.date, timeZone), day))
                         .sort((a: ScheduledPlaylist, b: ScheduledPlaylist) => {
                             const [hourA, minutesA] = a.fromTime.split(':').map(Number);
                             const [hourB, minutesB] = b.fromTime.split(':').map(Number);
@@ -163,6 +166,8 @@ const WeeklyView: React.FC<WeeklyViewProps> = ({
     dayErrorKeys,
 }: WeeklyViewProps) => {
     const containerRef = useRef<HTMLDivElement>(null);
+    const timeZone = usePlayerTimeZone();
+    const today = playerNowWallDate(timeZone);
     const weekStart = startOfWeek(currentDate, { weekStartsOn: 0 }); // Sunday as start of week
     const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 
@@ -175,7 +180,7 @@ const WeeklyView: React.FC<WeeklyViewProps> = ({
 
         scheduledPlaylists.forEach((playlist: ScheduledPlaylist) => {
             try {
-                const scheduleDate = new Date(playlist.date);
+                const scheduleDate = scheduleDay(playlist.date, timeZone);
                 if (days.some((day) => isSameDay(scheduleDate, day))) {
                     const [hour] = playlist.fromTime.split(':').map(Number);
                     if (!hasEvents || hour < earliestHour) {
@@ -194,7 +199,7 @@ const WeeklyView: React.FC<WeeklyViewProps> = ({
             top: scrollPosition,
             behavior: 'smooth',
         });
-    }, [scheduledPlaylists, days]);
+    }, [scheduledPlaylists, days, timeZone]);
 
     const getTimeLabel = (hour: number) => {
         return `${hour.toString().padStart(2, '0')}:00`;
@@ -289,13 +294,13 @@ const WeeklyView: React.FC<WeeklyViewProps> = ({
                                 height: '24px',
                                 borderRadius: '50%',
                                 margin: '0 auto',
-                                backgroundColor: isSameDay(day, new Date()) ? 'primary.main' : 'transparent',
+                                backgroundColor: isSameDay(day, today) ? 'primary.main' : 'transparent',
                             }}
                         >
                             <Typography
                                 variant="caption"
                                 sx={{
-                                    color: isSameDay(day, new Date()) ? 'primary.contrastText' : 'text.secondary',
+                                    color: isSameDay(day, today) ? 'primary.contrastText' : 'text.secondary',
                                 }}
                             >
                                 {format(day, 'd')}

@@ -1,4 +1,6 @@
 import React from 'react';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { playerNowWallDate, scheduleDay } from '../../util/playerZone';
 import { useDroppable } from '@dnd-kit/core';
 import {
     startOfMonth,
@@ -66,6 +68,8 @@ const DayCellDroppable: React.FC<DayCellDroppableProps> = ({
     onDateSelect,
     dayErrorKeys,
 }) => {
+    const timeZone = usePlayerTimeZone();
+    const today = playerNowWallDate(timeZone);
     const dateKey = format(dayObj.date, 'yyyy-MM-dd');
     const hasError = Boolean(dayErrorKeys?.[dateKey]);
 
@@ -74,7 +78,7 @@ const DayCellDroppable: React.FC<DayCellDroppableProps> = ({
     });
 
     const getCurrentTime = () => {
-        const now = new Date();
+        const now = playerNowWallDate(timeZone);
         const hours = now.getHours().toString().padStart(2, '0');
         const minutes = now.getMinutes().toString().padStart(2, '0');
         return `${hours}:${minutes}`;
@@ -84,6 +88,7 @@ const DayCellDroppable: React.FC<DayCellDroppableProps> = ({
         <DayCell
             ref={setNodeRef}
             key={`${dayObj.date.toString()}-${index}`}
+            data-date={dayObj.isEmpty ? undefined : dateKey}
             onClick={() => !dayObj.isEmpty && onDateSelect(dayObj.date, getCurrentTime())}
             sx={{
                 bgcolor: hasError
@@ -147,11 +152,11 @@ const DayCellDroppable: React.FC<DayCellDroppableProps> = ({
                         height: '24px',
                         borderRadius: '50%',
                         backgroundColor:
-                            !dayObj.isEmpty && isSameDay(dayObj.date, new Date())
+                            !dayObj.isEmpty && isSameDay(dayObj.date, today)
                                 ? 'primary.main'
                                 : 'transparent',
                         color:
-                            !dayObj.isEmpty && isSameDay(dayObj.date, new Date())
+                            !dayObj.isEmpty && isSameDay(dayObj.date, today)
                                 ? 'primary.contrastText'
                                 : dayObj.isEmpty
                                   ? 'text.disabled'
@@ -163,7 +168,7 @@ const DayCellDroppable: React.FC<DayCellDroppableProps> = ({
             </Box>
             <Box sx={{ mt: 1 }}>
                 {scheduledPlaylists
-                    .filter((schedule) => isSameDay(new Date(schedule.date), dayObj.date))
+                    .filter((schedule) => isSameDay(scheduleDay(schedule.date, timeZone), dayObj.date))
                     .map((playlist, playlistIndex, array) =>
                         renderScheduledPlaylist(playlist, playlistIndex, array),
                     )}

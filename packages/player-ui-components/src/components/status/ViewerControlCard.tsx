@@ -8,6 +8,7 @@
  */
 
 import type { ViewerControlBackend } from '@ezplayer/ezplayer-core';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
 import { getActiveViewerControlSchedule, viewerControlBackends, viewerControlSchedule } from '@ezplayer/ezplayer-core';
 import CloseIcon from '@mui/icons-material/Close';
 import GroupsRounded from '@mui/icons-material/GroupsRounded';
@@ -55,6 +56,7 @@ export function ViewerControlCard() {
     const viewerControl = useSelector((s: RootState) => s.playbackSettings.settings.viewerControl);
     const summary = useSelector((s: RootState) => s.viewerStats.summary);
     const [activityOpen, setActivityOpen] = useState(false);
+    const timeZone = usePlayerTimeZone();
 
     // Re-evaluate the schedule window on a timer; nothing else changes it.
     const [now, setNow] = useState(() => new Date());
@@ -70,9 +72,12 @@ export function ViewerControlCard() {
     const windows = useMemo(
         () =>
             new Map(
-                backends.map((b) => [b, viewerControl ? getActiveViewerControlSchedule(viewerControl, b, now) : null]),
+                backends.map((b) => [
+                    b,
+                    viewerControl ? getActiveViewerControlSchedule(viewerControl, b, now, timeZone) : null,
+                ]),
             ),
-        [viewerControl, backends, now],
+        [viewerControl, backends, now, timeZone],
     );
     const splitSchedules = !!viewerControl?.separateRemoteFalconSchedule && backends.length > 1;
     const live = summary?.live;

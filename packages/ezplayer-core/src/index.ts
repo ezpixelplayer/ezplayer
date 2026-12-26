@@ -362,6 +362,16 @@ export {
 } from './util/schedulecomp';
 
 export {
+    type WallTime,
+    epochFromWallTime,
+    foreignTimeZone,
+    startOfDayIn,
+    systemTimeZone,
+    wallTimeAt,
+    zoneOffsetMinutes,
+} from './util/zonedTime';
+
+export {
     getActiveVolumeSchedule,
     getActiveBrightnessSchedule,
     getActiveViewerControlSchedule,

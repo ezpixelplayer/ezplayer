@@ -2,6 +2,8 @@ import PersonIcon from '@mui/icons-material/Person';
 import { Chip, List, Theme, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { format } from 'date-fns';
+import { usePlayerTimeZone } from '../../../hooks/usePlayerTimeZone';
+import { playerWallDate } from '../../../util/playerZone';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box } from '../../box/Box';
 
@@ -149,6 +151,7 @@ function buildLoopRows(
 }
 
 const SuspensionRow = React.memo(function SuspensionRow({ suspension }: { suspension: SuspensionIndicator }) {
+    const timeZone = usePlayerTimeZone();
     return (
         <Box
             sx={{
@@ -213,7 +216,7 @@ const SuspensionRow = React.memo(function SuspensionRow({ suspension }: { suspen
                             fontFamily: 'monospace',
                         }}
                     >
-                        {format(suspension.startTime, 'HH:mm:ss')}
+                        {format(playerWallDate(new Date(suspension.startTime).getTime(), timeZone), 'HH:mm:ss')}
                     </Typography>
                     <Typography variant="caption" sx={{ color: (theme: Theme) => theme.palette.text.secondary }}>
                         →
@@ -226,7 +229,7 @@ const SuspensionRow = React.memo(function SuspensionRow({ suspension }: { suspen
                             fontFamily: 'monospace',
                         }}
                     >
-                        {format(suspension.endTime, 'HH:mm:ss')}
+                        {format(playerWallDate(new Date(suspension.endTime).getTime(), timeZone), 'HH:mm:ss')}
                     </Typography>
                     <Chip
                         label={formatDuration(suspension.duration)}
@@ -251,6 +254,7 @@ const SequenceRow = React.memo(function SequenceRow({
     isLast: boolean;
 }) {
     const typeConfig = getPlaylistTypeConfig(instance.playlistType);
+    const timeZone = usePlayerTimeZone();
     return (
         <Box
             sx={{
@@ -318,7 +322,7 @@ const SequenceRow = React.memo(function SequenceRow({
                         variant="body2"
                         sx={{ fontWeight: 500, color: 'text.primary', fontFamily: 'monospace' }}
                     >
-                        {format(instance.startTime, 'HH:mm:ss')}
+                        {format(playerWallDate(new Date(instance.startTime).getTime(), timeZone), 'HH:mm:ss')}
                     </Typography>
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>
                         →
@@ -327,7 +331,7 @@ const SequenceRow = React.memo(function SequenceRow({
                         variant="body2"
                         sx={{ fontWeight: 500, color: 'text.primary', fontFamily: 'monospace' }}
                     >
-                        {format(instance.endTime, 'HH:mm:ss')}
+                        {format(playerWallDate(new Date(instance.endTime).getTime(), timeZone), 'HH:mm:ss')}
                     </Typography>
                     <Chip
                         label={formatDuration(instance.endTime - instance.startTime)}
