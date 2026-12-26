@@ -602,6 +602,9 @@ interface PlaybackCursor {
  */
 export class RepeatGuard {
     static readonly HISTORY_CAP = 100;
+    /** A start this long ago no longer counts, however few songs have started since: last
+     *  night's closing songs are not "recent" when tonight's show opens. */
+    static readonly MAX_AGE_MS = 6 * 3600 * 1000;
     /** Other songs that must start before a repeat; 0 = off. */
     spacing = 0;
     /** The song a sequence counts as (see `RepeatMatch`); the id itself until `setKeyOf`. Keys are
@@ -624,8 +627,9 @@ export class RepeatGuard {
         this.keys = new Map();
         this.keyEpoch++;
     }
-    /** Most recent first. `scheduled`: started by a scheduled item rather than a request. */
-    recent: { seqId: string; key: string; scheduled: boolean }[] = [];
+    /** Most recent first. `scheduled`: started by a scheduled item rather than a request.
+     *  `at`: start time on the run state's clock, so read-ahead ages entries as playback will. */
+    recent: { seqId: string; key: string; scheduled: boolean; at: number }[] = [];
 
     clone(): RepeatGuard {
         const g = new RepeatGuard();
@@ -637,8 +641,8 @@ export class RepeatGuard {
         return g;
     }
 
-    noteStart(seqId: string, scheduled: boolean) {
-        this.recent.unshift({ seqId, key: this.keyOf(seqId), scheduled });
+    noteStart(seqId: string, scheduled: boolean, at: number) {
+        this.recent.unshift({ seqId, key: this.keyOf(seqId), scheduled, at });
         if (this.recent.length > RepeatGuard.HISTORY_CAP) this.recent.length = RepeatGuard.HISTORY_CAP;
     }
 
@@ -647,21 +651,23 @@ export class RepeatGuard {
         return a === b || this.keyOf(a) === this.keyOf(b);
     }
 
-    /** How many other songs have started since one that counts as `seqId` last did; undefined if none has. */
-    songsSince(seqId: string): number | undefined {
+    /** How many other songs have started since one that counts as `seqId` last did; undefined if
+     *  none has, or if that start is more than `MAX_AGE_MS` before `now`. */
+    songsSince(seqId: string, now: number): number | undefined {
         const key = this.keyOf(seqId);
         const i = this.recent.findIndex((r) => r.key === key);
-        return i < 0 ? undefined : i;
+        if (i < 0 || now - this.recent[i].at > RepeatGuard.MAX_AGE_MS) return undefined;
+        return i;
     }
 
     /** Whether a playlist of `distinctSongs` should pass over `seqId`. The spacing is held to
      *  40% of the playlist's distinct songs (a shuffle already keeps a song half the playlist
      *  apart), so a short playlist is never starved by a long spacing. A song whose last start
      *  was scheduled too is never skipped: the schedule chose that repeat. */
-    playlistShouldSkip(seqId: string, distinctSongs: number): boolean {
+    playlistShouldSkip(seqId: string, distinctSongs: number, now: number): boolean {
         const n = Math.min(this.spacing, Math.floor(distinctSongs * 0.4));
         if (n <= 0) return false;
-        const since = this.songsSince(seqId);
+        const since = this.songsSince(seqId, now);
         return since !== undefined && since < n && !this.recent[since].scheduled;
     }
 }
@@ -770,7 +776,7 @@ class PlaybackStateEntry {
         // Only this entry's own cursor, while it runs, is playback; other cursors are readahead.
         if (et === 'Sequence Started' && c === this && this.suspendTime === undefined) {
             const id = this.seqIdAt(c);
-            if (id && !this.isInterstitialAt(c)) this.repeatGuard?.noteStart(id, c.item.itemType === 'Scheduled');
+            if (id && !this.isInterstitialAt(c)) this.repeatGuard?.noteStart(id, c.item.itemType === 'Scheduled', ctime);
         }
         log?.push({
             eventType: et,
@@ -822,12 +828,12 @@ class PlaybackStateEntry {
     }
 
     /** Whether a scheduled playlist should pass over the main-section song under the cursor. */
-    private shouldSkipRepeat(c: PlaybackCursor): boolean {
+    private shouldSkipRepeat(c: PlaybackCursor, now: number): boolean {
         const g = this.repeatGuard;
         if (!g || g.spacing <= 0 || c.item.itemType !== 'Scheduled' || this.suspendTime !== undefined) return false;
         if (this.isInterstitialAt(c)) return false;
         const id = this.seqIdAt(c);
-        return !!id && g.playlistShouldSkip(id, c.item.distinctMainCount(g));
+        return !!id && g.playlistShouldSkip(id, c.item.distinctMainCount(g), now);
     }
 
     nextItem(depth: number, c: PlaybackCursor, ctime: number, loop: boolean, log?: PlaybackLogDetail[]) {
@@ -994,7 +1000,7 @@ class PlaybackStateEntry {
                 continue;
             } else if (c.itemPart === 1) {
                 // Main (loop?)
-                if (c.offsetInto === 0 && repeatSkips < this.seqSections[1].length && this.shouldSkipRepeat(c)) {
+                if (c.offsetInto === 0 && repeatSkips < this.seqSections[1].length && this.shouldSkipRepeat(c, curTime)) {
                     ++repeatSkips;
                     if (c === this) this.addLog(depth, 'Sequence Skipped', curTime, c, log);
                     ++c.itemCursor;

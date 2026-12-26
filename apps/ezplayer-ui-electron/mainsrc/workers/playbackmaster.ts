@@ -913,7 +913,7 @@ function viewerPickDropReason(songId: string): { reason: VcDropReason; songsAgo?
         return { reason: 'queued' };
     }
     if (same(fs.predictUpcoming(600_000, 1)[0]?.sequence_id)) return { reason: 'next' };
-    const since = fs.repeatGuard.songsSince(songId);
+    const since = fs.repeatGuard.songsSince(songId, fs.currentTime);
     if (since !== undefined && since < n) return { reason: 'recent', songsAgo: since };
     return undefined;
 }
