@@ -1869,6 +1869,10 @@ export interface PlayerCheckinRequest {
      *  uses ~2× this as the "live" cutoff — beyond that it shows "unknown".
      *  Optional; consumers fall back to a 60s default. */
     pollIntervalMs?: number;
+    /** Player app version, e.g. "0.7.0-dev.6". */
+    appVersion?: string;
+    /** Player platform and CPU, e.g. "win32 x64". */
+    appArch?: string;
 }
 
 export interface PlayerCheckinResponse {

@@ -15,6 +15,7 @@ import type {
 import type { CloudPollInMessage, CloudPollOutMessage, CloudWorkerTuning } from './cloudpolltypes';
 import { cloudBridgeOpen, cloudBridgeClose } from '../server-worker-manager.js';
 import { reportDiagEvent } from '../diagnostics.js';
+import { ezpVersions } from '../../versions.js';
 
 // cloudpollparent gets bundled into the parent file that imports it (e.g. dist/main.js),
 // so __dirname at runtime is the parent's location — not this source file's location.
@@ -197,6 +198,8 @@ export function setCloudWorkerConfig(
         tuning,
         mediaFolder,
         ffmpegPath,
+        appVersion: ezpVersions.version,
+        appArch: ezpVersions.arch,
     });
 }
 
