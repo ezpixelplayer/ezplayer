@@ -15,9 +15,8 @@ export function repeatKeyFor(seq: SequenceRecord | undefined, match: RepeatMatch
     return match === 'title' ? `t:${title}` : `ta:${title}|${foldForRepeat(seq.work?.artist)}`;
 }
 
-/** A title or artist reduced to its letters and digits, so differences of case, spacing,
- *  punctuation and accents do not make two songs: "You're a Mean One, Mr. Grinch" and
- *  "youre a mean one mr grinch" fold alike. Misspellings still differ. */
+/** A title or artist reduced to its letters and digits; case, spacing,
+ *  punctuation and accents are ignored. */
 export function foldForRepeat(s: string | undefined): string {
     return (s ?? '')
         .normalize('NFKD')
