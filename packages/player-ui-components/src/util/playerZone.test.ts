@@ -5,6 +5,7 @@ import {
     combineDateAndTime,
     epochFromPlayerWallDate,
     playerWallDate,
+    playerZoneSuffix,
     ruleEndDay,
     scheduleDateOfDay,
     scheduleDay,
@@ -85,6 +86,13 @@ describe('playerZone', () => {
             const start = playerWallDate(getScheduleTimes(saved, zone).startTimeMS, zone);
             expect([start.getDate(), start.getHours()]).toEqual([24, 18]);
         }
+    });
+
+    it('names the zone only when it is not the browser zone', () => {
+        const winter = Date.UTC(2026, 11, 25, 2);
+        expect(playerZoneSuffix(winter)).toBe('');
+        expect(playerZoneSuffix(winter, LA)).toBe(' PST');
+        expect(playerZoneSuffix(Date.UTC(2026, 6, 4), LA)).toBe(' PDT');
     });
 
     it('combines a wall day and a time on the player clock', () => {

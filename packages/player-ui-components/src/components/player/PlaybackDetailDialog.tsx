@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
-import { playerWallDate } from '../../util/playerZone';
+import { playerWallDate, playerZoneSuffix } from '../../util/playerZone';
 import {
     Button,
     Chip,
@@ -41,7 +41,7 @@ const formatClock = (ts?: number, timeZone?: string) =>
               minute: '2-digit',
               second: '2-digit',
               hour12: false,
-          })
+          }) + playerZoneSuffix(ts, timeZone)
         : '—';
 
 const formatSpan = (ms: number) => {

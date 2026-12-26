@@ -16,7 +16,7 @@ import { PlayerPStatusContent, isPlaybackActive, resolveAudioOutputDevice } from
 import { VolumeOff, VolumeUp, Refresh, Tune, Close, WarningAmber, QueueMusic, Brightness6 } from '@mui/icons-material';
 import { useState } from 'react';
 import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
-import { playerWallDate } from '../../util/playerZone';
+import { playerWallDate, playerZoneSuffix } from '../../util/playerZone';
 import { useDispatch, useSelector } from 'react-redux';
 import { callImmediateCommand } from '../../store/slices/RuntimeStore';
 import { AppDispatch, RootState } from '../../store/Store';
@@ -43,12 +43,14 @@ const formatTime = (timestamp?: number | string, timeZone?: string) => {
     if (!timestamp) return '—';
     const ts = typeof timestamp === 'string' ? Date.parse(timestamp) : timestamp;
     const date = playerWallDate(ts, timeZone);
-    return date.toLocaleString('en-GB', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-    });
+    return (
+        date.toLocaleString('en-GB', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+        }) + playerZoneSuffix(ts, timeZone)
+    );
 };
 
 export const NowPlayingCard = ({

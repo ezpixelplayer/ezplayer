@@ -1,3 +1,4 @@
+import { usePlayerClock } from '../../hooks/usePlayerTimeZone';
 import CloseIcon from '@mui/icons-material/Close';
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -48,6 +49,7 @@ export interface FileManagerDialogProps {
 
 export const FileManagerDialog: React.FC<FileManagerDialogProps> = ({ open, onClose }) => {
     const wsUrl = useRemoteAccessWsUrl('files');
+    const clock = usePlayerClock();
     const [phase, setPhase] = useState<Phase>('password');
     const [password, setPassword] = useState('');
     const [error, setError] = useState<string | undefined>();
@@ -517,7 +519,7 @@ export const FileManagerDialog: React.FC<FileManagerDialogProps> = ({ open, onCl
                                         </Typography>
                                         <Typography variant="caption" color="text.secondary">
                                             {focused.kind === 'directory' ? 'Folder' : formatSize(focused.sizeBytes)} ·
-                                            modified {formatWhen(focused.modified)}
+                                            modified {formatWhen(focused.modified, clock.dateTime)}
                                         </Typography>
                                         <Typography
                                             variant="caption"

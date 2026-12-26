@@ -5,6 +5,7 @@
 
 import { type ScheduledPlaylist, epochFromWallTime, getScheduleDay, wallTimeAt } from '@ezplayer/ezplayer-core';
 import { format } from 'date-fns';
+import { formatTimeZoneShortName } from './systemTimeUtils';
 
 type RecurrenceRule = NonNullable<ScheduledPlaylist['recurrenceRule']>;
 
@@ -92,4 +93,10 @@ export function combineDateAndTime(day: Date, timeString: string, timeZone?: str
         },
         timeZone,
     );
+}
+
+/** " PST" to follow a time written on the player's clock; empty when that is the browser's clock too. */
+export function playerZoneSuffix(ms: number, timeZone?: string): string {
+    if (!timeZone || !Number.isFinite(ms)) return '';
+    return ` ${formatTimeZoneShortName(new Date(ms), timeZone)}`;
 }

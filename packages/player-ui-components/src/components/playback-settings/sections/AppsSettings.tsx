@@ -1,3 +1,4 @@
+import { usePlayerClock } from '../../../hooks/usePlayerTimeZone';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
@@ -685,7 +686,8 @@ const RemoveDialog: React.FC<{
 
 const Report: React.FC<{ inst: AppInstanceStatus }> = ({ inst }) => {
     const r = inst.report;
-    const when = (t?: number) => (t ? new Date(t).toLocaleTimeString() : '—');
+    const clock = usePlayerClock();
+    const when = (t?: number) => (t ? clock.time(t) : '—');
     return (
         <Box>
             <Typography variant="subtitle2">Startup report</Typography>

@@ -22,7 +22,7 @@ import { Box } from '../box/Box';
 import { format } from 'date-fns';
 import React, { useState, useEffect, useMemo } from 'react';
 import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
-import { playerWallDate } from '../../util/playerZone';
+import { playerWallDate, playerZoneSuffix } from '../../util/playerZone';
 import { v4 as uuidv4 } from 'uuid';
 import type { SxProps, Theme } from '@mui/material';
 
@@ -90,7 +90,7 @@ const formatTime = (timestamp?: number | string, timeZone?: string) => {
     const ts = typeof timestamp === 'string' ? Date.parse(timestamp) : timestamp;
     const date = playerWallDate(ts, timeZone);
 
-    return format(date, 'dd-MMM-yyyy HH:mm:ss');
+    return format(date, 'dd-MMM-yyyy HH:mm:ss') + playerZoneSuffix(ts, timeZone);
 };
 
 export interface ShowStatusScreenProps {

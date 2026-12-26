@@ -1,7 +1,8 @@
 import { foreignTimeZone } from '@ezplayer/ezplayer-core';
 import { isElectron } from '@ezplayer/shared-ui-components';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useApiBase } from '../util/ApiBaseProvider';
+import { playerWallDate, playerZoneSuffix } from '../util/playerZone';
 
 /** The origin player-side API paths hang off: the cloud proxy prefix, or this page's own. */
 export function resolveApiBaseUrl(apiBase: string): string | undefined {
@@ -60,4 +61,23 @@ export function usePlayerTimeZone(): string | undefined {
         () => undefined,
     );
     return foreignTimeZone(zone);
+}
+
+export interface PlayerClock {
+    /** `at` is epoch ms or an ISO string. */
+    dateTime: (at: number | string) => string;
+    time: (at: number | string) => string;
+}
+
+/** Writes instants as the player's wall clock reads, in this browser's locale, naming the zone when it is not the browser's. */
+export function usePlayerClock(): PlayerClock {
+    const timeZone = usePlayerTimeZone();
+    return useMemo(() => {
+        const ms = (at: number | string) => (typeof at === 'string' ? Date.parse(at) : at);
+        const zone = (at: number | string) => playerZoneSuffix(ms(at), timeZone);
+        return {
+            dateTime: (at) => playerWallDate(ms(at), timeZone).toLocaleString() + zone(at),
+            time: (at) => playerWallDate(ms(at), timeZone).toLocaleTimeString() + zone(at),
+        };
+    }, [timeZone]);
 }
