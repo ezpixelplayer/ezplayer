@@ -274,8 +274,8 @@ describe('attention', () => {
 
     it('rests after the idle time and clears after the reset time', () => {
         expect(at(0)).toEqual({ lit: true, clear: false });
-        expect(at(15)).toEqual({ lit: true, clear: false });
-        expect(at(16)).toEqual({ lit: false, clear: false });
+        expect(at(14)).toEqual({ lit: true, clear: false });
+        expect(at(15)).toEqual({ lit: false, clear: false });
         expect(at(60)).toEqual({ lit: false, clear: false });
         expect(at(61)).toEqual({ lit: false, clear: true });
     });

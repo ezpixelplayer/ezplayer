@@ -251,7 +251,8 @@ async function step(now) {
 // Settings first, so the first visitor changes are not dropped as "not set up".
 const saved = await ezp.docs.get('private', 'tree').catch(() => null);
 tree.load(saved);
-lastActivity = Number(saved?.lastActivity) || Date.now();
+// A tree saved before the rule has no timestamp: count it as just gone idle, so a restart does not light it.
+lastActivity = Number(saved?.lastActivity) || Date.now() - ezp.defaults.idleMinutes * 60_000;
 await settings.start();
 settings.onChange(() => void refreshGrid());
 await refreshGrid();

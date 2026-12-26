@@ -161,7 +161,7 @@ export const NO_FX = {
 export function attention({ now, visitors, lastActivity, idleMs, resetMs }) {
     if (visitors > 0) return { lit: true, clear: false };
     const quiet = now - lastActivity;
-    return { lit: idleMs <= 0 || quiet <= idleMs, clear: resetMs > 0 && quiet > resetMs };
+    return { lit: idleMs <= 0 || quiet < idleMs, clear: resetMs > 0 && quiet > resetMs };
 }
 
 const WHITE = [255, 255, 255];
