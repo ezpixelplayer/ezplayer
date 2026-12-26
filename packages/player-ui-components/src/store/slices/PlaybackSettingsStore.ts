@@ -217,6 +217,9 @@ const playbackSettingsSlice = createSlice({
         setMinSongsBetweenRepeats(state, action: PayloadAction<number>) {
             state.settings.viewerControl.minSongsBetweenRepeats = action.payload;
         },
+        setRepeatForgetHours(state, action: PayloadAction<number>) {
+            state.settings.viewerControl.repeatForgetHours = action.payload;
+        },
         setRepeatMatch(state, action: PayloadAction<RepeatMatch>) {
             state.settings.viewerControl.repeatMatch = action.payload;
         },
@@ -502,6 +505,7 @@ export const {
     setViewerControlType,
     setRemoteFalconToken,
     setMinSongsBetweenRepeats,
+    setRepeatForgetHours,
     setRepeatMatch,
     setSeparateRemoteFalconSchedule,
     addViewerControlScheduleEntry,
