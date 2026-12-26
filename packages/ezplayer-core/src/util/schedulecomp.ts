@@ -602,9 +602,10 @@ interface PlaybackCursor {
  */
 export class RepeatGuard {
     static readonly HISTORY_CAP = 100;
+    static readonly DEFAULT_MAX_AGE_MS = 6 * 3600 * 1000;
     /** A start this long ago no longer counts, however few songs have started since: last
      *  night's closing songs are not "recent" when tonight's show opens. */
-    static readonly MAX_AGE_MS = 6 * 3600 * 1000;
+    maxAgeMs = RepeatGuard.DEFAULT_MAX_AGE_MS;
     /** Other songs that must start before a repeat; 0 = off. */
     spacing = 0;
     /** The song a sequence counts as (see `RepeatMatch`); the id itself until `setKeyOf`. Keys are
@@ -634,6 +635,7 @@ export class RepeatGuard {
     clone(): RepeatGuard {
         const g = new RepeatGuard();
         g.spacing = this.spacing;
+        g.maxAgeMs = this.maxAgeMs;
         g.keyFn = this.keyFn;
         g.keys = this.keys;
         g.keyEpoch = this.keyEpoch;
@@ -652,11 +654,11 @@ export class RepeatGuard {
     }
 
     /** How many other songs have started since one that counts as `seqId` last did; undefined if
-     *  none has, or if that start is more than `MAX_AGE_MS` before `now`. */
+     *  none has, or if that start is more than `maxAgeMs` before `now`. */
     songsSince(seqId: string, now: number): number | undefined {
         const key = this.keyOf(seqId);
         const i = this.recent.findIndex((r) => r.key === key);
-        if (i < 0 || now - this.recent[i].at > RepeatGuard.MAX_AGE_MS) return undefined;
+        if (i < 0 || now - this.recent[i].at > this.maxAgeMs) return undefined;
         return i;
     }
 

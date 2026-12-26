@@ -66,13 +66,22 @@ describe('RepeatGuard', () => {
         g.spacing = 10;
         g.noteStart('a', false, 0);
         g.noteStart('b', false, 1000);
-        const max = RepeatGuard.MAX_AGE_MS;
+        const max = RepeatGuard.DEFAULT_MAX_AGE_MS;
         expect(g.songsSince('a', max)).toBe(1);
         expect(g.songsSince('a', max + 1)).toBeUndefined();
         // 'b' started a second later, so it is still recent
         expect(g.songsSince('b', max + 1)).toBe(0);
         expect(g.playlistShouldSkip('b', 9, max + 1)).toBe(true);
         expect(g.playlistShouldSkip('b', 9, max + 1001)).toBe(false);
+    });
+
+    it('uses the age it is set to, and carries it into a clone', () => {
+        const g = new RepeatGuard();
+        g.maxAgeMs = 3600_000;
+        g.noteStart('a', false, 0);
+        expect(g.songsSince('a', 3600_000)).toBe(0);
+        expect(g.songsSince('a', 3600_001)).toBeUndefined();
+        expect(g.clone().songsSince('a', 3600_001)).toBeUndefined();
     });
 
     it('holds the playlist spacing to 40% of its distinct songs', () => {

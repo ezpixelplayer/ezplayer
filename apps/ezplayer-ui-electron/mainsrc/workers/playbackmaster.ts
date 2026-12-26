@@ -51,6 +51,7 @@ import {
     PlayerRunState,
     modelSpreadsAcrossPorts,
     DEFAULT_REPEAT_MATCH,
+    RepeatGuard,
     type RepeatMatch,
     portIntentFromModelIntents,
     songVolumeScale,
@@ -969,7 +970,10 @@ function applyRepeatRules(): void {
     const cloud = cloudViewerRules;
     const spacing = Math.max(0, Math.floor(vc?.minSongsBetweenRepeats ?? cloud?.minBetweenSameSong ?? 0));
     const match: RepeatMatch = vc?.repeatMatch ?? cloud?.repeatMatch ?? DEFAULT_REPEAT_MATCH;
+    const forgetHours = vc?.repeatForgetHours;
     foregroundPlayerRunState.repeatGuard.spacing = spacing;
+    foregroundPlayerRunState.repeatGuard.maxAgeMs =
+        forgetHours && forgetHours > 0 ? forgetHours * 3600 * 1000 : RepeatGuard.DEFAULT_MAX_AGE_MS;
     foregroundPlayerRunState.repeatMatch = match;
 
     let warning: string | undefined;
