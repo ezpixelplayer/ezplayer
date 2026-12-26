@@ -3,7 +3,7 @@
 
 // Tests for the Tree Decorator app's tree model (apps-examples/tree-decorator/tree-model.mjs).
 import { describe, expect, it } from 'vitest';
-import { Tree, NO_FX, ornamentRadius } from '../../../../apps-examples/tree-decorator/tree-model.mjs';
+import { Tree, NO_FX, attention, ornamentRadius } from '../../../../apps-examples/tree-decorator/tree-model.mjs';
 
 const star = { type: 'add', shape: 'star', color: '#2f7bff', size: 'large', glow: 'none', x: 0.5, y: 0.2 };
 
@@ -259,5 +259,38 @@ describe('Tree', () => {
             t.renderStar(nodes, { ...NO_FX.star, flash: 1 });
             expect(Array.from(nodes)).toEqual([255, 255, 255]);
         });
+    });
+});
+
+describe('attention', () => {
+    const MIN = 60_000;
+    const base = { idleMs: 15 * MIN, resetMs: 60 * MIN };
+    const at = (minutesQuiet, extra = {}) =>
+        attention({ now: 1000 * MIN, visitors: 0, lastActivity: (1000 - minutesQuiet) * MIN, ...base, ...extra });
+
+    it('stays lit while a page is open, however long ago anything happened', () => {
+        expect(at(500, { visitors: 1 })).toEqual({ lit: true, clear: false });
+    });
+
+    it('rests after the idle time and clears after the reset time', () => {
+        expect(at(0)).toEqual({ lit: true, clear: false });
+        expect(at(15)).toEqual({ lit: true, clear: false });
+        expect(at(16)).toEqual({ lit: false, clear: false });
+        expect(at(60)).toEqual({ lit: false, clear: false });
+        expect(at(61)).toEqual({ lit: false, clear: true });
+    });
+
+    it('knows when the tree is bare, so clearing happens once', () => {
+        const t = new Tree();
+        expect(t.bare).toBe(true);
+        t.apply({ type: 'treeColor', color: '#112233' });
+        expect(t.bare).toBe(false);
+        t.apply({ type: 'clear' });
+        expect(t.bare).toBe(true);
+    });
+
+    it('treats 0 as never', () => {
+        expect(at(5000, { idleMs: 0 })).toEqual({ lit: true, clear: true });
+        expect(at(5000, { resetMs: 0 })).toEqual({ lit: false, clear: false });
     });
 });

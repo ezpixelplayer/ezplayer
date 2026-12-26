@@ -7,15 +7,17 @@
  * Visitors open the app's page on their phone, hang ornaments on a picture of a tree and recolor it;
  * their changes arrive here as app events. The tree is painted into an overlay lease on the render
  * buffer of the model the owner picks in the app settings (and, optionally, the star onto every node of
- * a model of its own). While nobody has changed anything for the player's idle time, the leases are
- * released so the show owns the models again; the decorations are kept and light up again with the
- * next change. With audio reactivity on, the player's audio analysis moves the lights with the show.
+ * a model of its own). The tree lights up when a visitor opens the page or changes something and the
+ * leases are released, so the show owns the models again, once the pages are closed and the player's
+ * idle time has passed; the decorations are kept and light up again with the next visitor. After the
+ * owner's "clear after" time with nobody around, the tree is cleared for the next one. With audio
+ * reactivity on, the player's audio analysis moves the lights with the show.
  *
  * Settings come from the instance's private data key "settings", the tree from the key "tree".
  */
 
 import { pathToFileURL } from 'node:url';
-import { Tree, DEFAULT_TREE_COLOR, DEFAULT_STAR_COLOR, SHAPES_OF_TREE, NO_FX } from './tree-model.mjs';
+import { Tree, DEFAULT_TREE_COLOR, DEFAULT_STAR_COLOR, SHAPES_OF_TREE, NO_FX, attention } from './tree-model.mjs';
 
 if (!process.env.EZP_APP_LIB) {
     console.error('This app needs a newer player: EZP_APP_LIB is not set.');
@@ -52,12 +54,12 @@ const settings = ezp.settings((s) => ({
     shape: SHAPES_OF_TREE.includes(s.shape) ? s.shape : 'tree',
     audio: cleanAudio(s.audio),
     maxDecorations: Math.round(ezp.num(s.maxDecorations, 5, 100, 40)),
+    resetMinutes: Math.round(ezp.num(s.resetMinutes, 0, 1440, 60)),
 }));
 
 const tree = new Tree();
 const audio = ezp.audio();
-let lightsOn = false;
-let lastActivity = Date.now();
+let lastActivity = Date.now(); // the last change, arrival or departure; saved with the tree so a restart does not reset it
 let treeLease;
 let starLease;
 let leaseError = '';
@@ -75,7 +77,12 @@ const configured = () => !settings.error && config().model !== '';
 const starModelInUse = () => (config().starModel && config().starModel !== config().model ? config().starModel : '');
 
 const saveTree = async () => {
-    if (await ezp.docs.put('private', 'tree', { ...tree.snapshot(), max: config().maxDecorations })) dirty = false;
+    const doc = { ...tree.snapshot(), max: config().maxDecorations, lastActivity };
+    if (await ezp.docs.put('private', 'tree', doc)) dirty = false;
+};
+const touch = () => {
+    lastActivity = Date.now();
+    dirty = true;
 };
 const release = async (l) => l?.close();
 
@@ -148,11 +155,21 @@ async function step(now) {
     tree.max = c.maxDecorations;
     tree.shape = c.shape;
 
-    const idleMs = ezp.defaults.idleMinutes * 60_000;
-    if (lightsOn && idleMs > 0 && now - lastActivity > idleMs) lightsOn = false;
+    const { lit: wanted, clear } = attention({
+        now,
+        visitors: ezp.presence.clients.size,
+        lastActivity,
+        idleMs: ezp.defaults.idleMinutes * 60_000,
+        resetMs: c.resetMinutes * 60_000,
+    });
+    // Clearing is not activity: the bare tree must not light up for it.
+    if (clear && !tree.bare) {
+        tree.apply({ type: 'clear' });
+        dirty = true;
+    }
 
-    // The tree's model: lit while there is something to show, released otherwise.
-    const lit = configured() && lightsOn;
+    // The tree's model: lit while someone is around, released otherwise.
+    const lit = configured() && wanted;
     if (treeLease && (!lit || treeLease.lost || treeLease.target !== c.model)) {
         await release(treeLease);
         treeLease = undefined;
@@ -220,11 +237,11 @@ async function step(now) {
         },
         message: !on
             ? settings.error || NOT_SET_UP
-            : leaseError && lightsOn && !treeLease
+            : leaseError && lit && !treeLease
               ? leaseError
-              : starError && lightsOn && starModelInUse() && !starLease
+              : starError && lit && starModelInUse() && !starLease
                 ? starError
-                : !lightsOn && tree.decorations.length
+                : !lit
                   ? 'The lights are resting. Add or change something to light the tree again.'
                   : '',
     });
@@ -232,18 +249,19 @@ async function step(now) {
 }
 
 // Settings first, so the first visitor changes are not dropped as "not set up".
-tree.load(await ezp.docs.get('private', 'tree').catch(() => null));
-lightsOn = tree.decorations.length > 0;
+const saved = await ezp.docs.get('private', 'tree').catch(() => null);
+tree.load(saved);
+lastActivity = Number(saved?.lastActivity) || Date.now();
 await settings.start();
 settings.onChange(() => void refreshGrid());
 await refreshGrid();
+// Arrivals and departures count as activity; pages open across a restart are picked up here.
+ezp.presence.onJoin(touch);
+ezp.presence.onLeave(touch);
 ezp.events((ev) => {
-    if (configured() && ev.data && typeof ev.data === 'object' && tree.apply(ev.data)) {
-        lightsOn = true;
-        lastActivity = Date.now();
-        dirty = true;
-    }
+    if (configured() && ev.data && typeof ev.data === 'object' && tree.apply(ev.data)) touch();
 });
+await ezp.presence.load();
 
 await ezp.loop(step);
 await release(treeLease);
