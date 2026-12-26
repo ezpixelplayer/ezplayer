@@ -46,10 +46,7 @@ function ask(baseUrl: string): void {
 }
 
 /**
- * The player's IANA time zone when it differs from this browser's, else undefined.
- * Undefined also until the player has answered, and always in the desktop app, which
- * runs on the player. Pass it to the schedule and wall-clock helpers, which read
- * undefined as "the browser's own zone".
+ * The player's IANA time zone when it differs from this app/browser's, else undefined.
  */
 export function usePlayerTimeZone(): string | undefined {
     const apiBase = useApiBase();

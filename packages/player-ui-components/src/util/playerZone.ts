@@ -1,12 +1,6 @@
 /**
- * The schedule is written on the player's wall clock, and this UI may run in a
- * browser in another time zone. Calendars, pickers and date-fns all work on
- * browser-local Dates, so the player's wall clock is carried in one: a "wall date"
- * whose local fields (year .. second) are the player's. It is for showing and for
- * calendar arithmetic only; its getTime() is not the instant.
- *
- * `timeZone` is the player's zone, or undefined when it is the browser's own, in
- * which case all of this is the identity.
+ * The schedule is written on the player's wall clock + time zone,
+ * but this UI may run in a browser in another time zone.
  */
 
 import { type ScheduledPlaylist, epochFromWallTime, getScheduleDay, wallTimeAt } from '@ezplayer/ezplayer-core';
