@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { emptyTestTweakDoc, planChunkWiring, type ControllerModelIntent, type TestTweakDoc } from '@ezplayer/ezplayer-core';
 import type { XlControllerInfo, XlModelChannelInfo } from 'xllayoutcalcs';
-import { adjustFromDoc, rewriteIntentsForPlan, wiringModelsFrom } from './testtweak';
+import {
+    adjustFromDoc,
+    rewriteIntentsForPlan,
+    spareChannelsFrom,
+    wireExtentOf,
+    wiringModelsFrom,
+    xlWireOf,
+} from './testtweak';
 
 /** Just the fields the helpers read. */
 function model(p: Partial<XlModelChannelInfo> & { name: string; startChannel: number; nodeCount: number }): XlModelChannelInfo {
@@ -59,6 +66,104 @@ describe('adjustFromDoc', () => {
     });
 });
 
+describe('wireExtentOf', () => {
+    it('is the model itself when no node numbers are skipped', () => {
+        const m = model({ name: 'A', startChannel: 10, nodeCount: 100, stringWireNodeCounts: [100] });
+        expect(wireExtentOf(m)).toEqual({
+            startChannel: 10,
+            nodeCount: 100,
+            channels: 300,
+            stringNodeCounts: [100],
+            skips: false,
+        });
+        // A parse from before the library reported the wire.
+        expect(wireExtentOf(model({ name: 'B', startChannel: 10, nodeCount: 100 })).skips).toBe(false);
+    });
+
+    it('counts the skipped positions of a custom model, and starts where the wire does', () => {
+        // Nodes 2..6 without 4 on two strings from nodes 1 and 4: four nodes, six positions, the first skipped.
+        const m = model({
+            name: 'H',
+            displayAs: 'Custom',
+            startChannel: 104,
+            nodeCount: 4,
+            numPhysicalStrings: 2,
+            stringNodeCounts: [2, 2],
+            stringStartChannels: [101, 110],
+            stringWireNodeCounts: [3, 3],
+        });
+        expect(wireExtentOf(m)).toEqual({
+            startChannel: 101,
+            nodeCount: 6,
+            channels: 18,
+            stringNodeCounts: [3, 3],
+            skips: true,
+        });
+        // The planner gets the whole wire to lay chunks back into.
+        const [w] = wiringModelsFrom([m], controllers);
+        expect(w.nodeCount).toBe(4);
+        expect(w.spans).toEqual([
+            { nodeStart: 0, nodeCount: 3, channel: 101 },
+            { nodeStart: 3, nodeCount: 3, channel: 110 },
+        ]);
+    });
+
+    it('describes each string as runs of nodes with the skipped positions around them', () => {
+        const two = model({
+            name: 'H',
+            displayAs: 'Custom',
+            startChannel: 104,
+            nodeCount: 4,
+            numPhysicalStrings: 2,
+            stringNodeCounts: [2, 2],
+            stringStartChannels: [101, 110],
+            stringWireNodeCounts: [3, 3],
+            stringWireRuns: [[{ offset: 1, nodeCount: 2 }], [{ offset: 1, nodeCount: 2 }]],
+        });
+        expect(xlWireOf(two)).toEqual([[{ nodeCount: 2, nullBefore: 1 }], [{ nodeCount: 2, nullBefore: 1 }]]);
+        // Nodes 1..6 without 3 and 6.
+        const one = model({
+            name: 'G',
+            displayAs: 'Custom',
+            startChannel: 1,
+            nodeCount: 4,
+            stringWireNodeCounts: [6],
+            stringWireRuns: [
+                [
+                    { offset: 0, nodeCount: 2 },
+                    { offset: 3, nodeCount: 2 },
+                ],
+            ],
+        });
+        expect(xlWireOf(one)).toEqual([[{ nodeCount: 2, nullAfter: 1 }, { nodeCount: 2, nullAfter: 1 }]]);
+        expect(xlWireOf(model({ name: 'A', startChannel: 10, nodeCount: 100, stringWireNodeCounts: [100] }))).toBeUndefined();
+    });
+});
+
+describe('spareChannelsFrom', () => {
+    it('is what no model uses on each controller, a holey model counted by its wire', () => {
+        const models = [
+            model({ name: 'A', startChannel: 1, nodeCount: 100 }),
+            // Four nodes on six positions from channel 401.
+            model({
+                name: 'H',
+                displayAs: 'Custom',
+                startChannel: 404,
+                nodeCount: 4,
+                stringWireNodeCounts: [6],
+                stringStartChannels: [401],
+            }),
+            model({ name: 'X', startChannel: 601, nodeCount: 100 }),
+        ];
+        expect(spareChannelsFrom(models, controllers)).toEqual({
+            C1: [
+                { channel: 301, count: 100 },
+                { channel: 419, count: 182 },
+            ],
+        });
+    });
+});
+
 describe('wiringModelsFrom', () => {
     it('finds the controller that carries a model by channel, and its per-string spans', () => {
         const models = [
@@ -83,7 +188,7 @@ describe('wiringModelsFrom', () => {
 describe('rewriteIntentsForPlan', () => {
     const models = [model({ name: 'A', startChannel: 1, nodeCount: 100 }), model({ name: 'B', startChannel: 301, nodeCount: 50 })];
 
-    it('replaces an overridden model by one intent per planned string', () => {
+    it('replaces an overridden model by one plain intent per planned piece', () => {
         const doc: TestTweakDoc = {
             ...emptyTestTweakDoc(),
             models: {
@@ -95,22 +200,34 @@ describe('rewriteIntentsForPlan', () => {
                 },
             },
         };
-        const plan = planChunkWiring(doc, wiringModelsFrom(models, controllers));
+        // The black pixel makes the wire one longer than A's own channels: the last position goes to spare ones.
+        const plan = planChunkWiring(doc, wiringModelsFrom(models, controllers), spareChannelsFrom(models, controllers));
         expect(plan.problems).toEqual([]);
         const by = new Map<string, ControllerModelIntent[]>([['C1', models.map(baseIntent)]]);
         rewriteIntentsForPlan(by, plan, models, baseIntent);
         const c1 = by.get('C1')!;
         expect(c1.map((i) => [i.name, i.controllerPort, i.startChannel, i.nodeCount, i.channels])).toEqual([
             ['B', 1, 301, 50, 150],
-            ['A', 3, 1, 60, 180],
-            ['A', 4, 181, 40, 120],
+            // 60 nodes and the black pixel before them, as one string of 61.
+            ['A', 3, 1, 61, 183],
+            ['A', 4, 184, 39, 117],
+            ['A', 4, 451, 1, 3],
         ]);
-        // The model's own nulls, remote and string spread give way to the chunk's.
-        expect(c1[1]).toMatchObject({ nullPixels: 1 });
+        // Nulls and reversal are the player's now; the model's own remote and string spread give way to the chunk's.
+        for (const i of c1.slice(1)) {
+            expect(i.nullPixels).toBeUndefined();
+            expect(i.endNullPixels).toBeUndefined();
+            expect(i.reverse).toBeUndefined();
+            expect(i.stringStartChannels).toBeUndefined();
+        }
         expect(c1[1].smartRemote).toBeUndefined();
-        expect(c1[1].stringStartChannels).toBeUndefined();
-        expect(c1[2]).toMatchObject({ reverse: true, smartRemote: 2 });
-        expect(c1[2].nullPixels).toBeUndefined();
+        expect(c1[2]).toMatchObject({ smartRemote: 2 });
+        // The reversed chunk's last nodes are first on the wire.
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount])).toEqual([
+            [0, 60],
+            [61, 39],
+            [60, 1],
+        ]);
         // B is untouched.
         expect(c1[0]).toEqual(baseIntent(models[1]));
     });
