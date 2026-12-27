@@ -115,7 +115,12 @@ export function descriptorFromEmbeddedXlights(
     const specs = layoutSpecsFromXlights(parsed.models, coords);
     let totalChannels = 0;
     for (const c of parsed.controllers) totalChannels = Math.max(totalChannels, c.startChannel - 1 + c.maxChannels);
-    for (const s of specs) totalChannels = Math.max(totalChannels, s.startChannel + s.nodeCount * s.channelsPerNode);
+    for (const s of specs) {
+        totalChannels = Math.max(totalChannels, s.startChannel + s.nodeCount * s.channelsPerNode);
+        // Runs can reach further: a custom model that skips node numbers leaves channel holes between them.
+        for (const r of s.runs ?? [])
+            totalChannels = Math.max(totalChannels, r.channelStart + r.nodeCount * s.channelsPerNode);
+    }
     const desc = descriptorFromSpecs(specs, totalChannels, 'xlights');
     desc.curvesApplied = true;
     desc.colorOrderApplied = true;

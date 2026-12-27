@@ -51,6 +51,9 @@ export type CloudPollInMessage =
           /** Bundled ffmpeg binary for audio fingerprinting; without it only
            *  CRC / tag identifiers are submitted. */
           ffmpegPath?: string;
+          /** Reported to the cloud on each check-in. */
+          appVersion?: string;
+          appArch?: string;
       }
     | { type: 'updateSequences'; existingSequences: SequenceRecord[] }
     | { type: 'scanMediaRights'; mediaFolder?: string; ffmpegPath?: string }

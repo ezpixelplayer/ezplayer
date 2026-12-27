@@ -37,7 +37,7 @@
 <body>
 <h1>&#127876; Tree Decorator</h1>
 <div class="stat" id="stat">Reading...</div>
-<p class="hint">Visitors play from this app's page. The tree is painted onto the model below while they decorate, and the show gets it back after the player's idle time.</p>
+<p class="hint">Visitors play from this app's page. The tree is painted onto the model below while they have the page open, and the show gets it back once they are gone for the player's idle time.</p>
 
 <label>Model to light up</label>
 <div class="picker" id="model"></div>
@@ -55,6 +55,7 @@
     </select>
   </div>
   <div><label for="max">Max decorations</label><input type="number" id="max" min="5" max="100"></div>
+  <div><label for="reset">Clear the tree after</label><input type="number" id="reset" min="0" max="1440"> <span class="hint">minutes with nobody around; 0 keeps it forever</span></div>
 </div>
 <h2>Audio</h2>
 <label class="check" style="margin-top:4px"><input type="checkbox" id="audioOn"> React to the show's audio</label>
@@ -136,6 +137,7 @@
     shape: el('shape').value === 'fill' ? 'fill' : 'tree',
     audio: audioForm(),
     maxDecorations: Math.min(100, Math.max(5, Number(el('max').value) || 40)),
+    resetMinutes: Math.min(1440, Math.max(0, Math.round(Number(el('reset').value)) || 0)),
   });
 
   el('save').onclick = async () => {
@@ -237,6 +239,7 @@
     let s = null;
     try { s = await app.get('private', 'settings'); } catch (e) { /* not readable here; the form keeps its defaults */ }
     el('max').value = s?.maxDecorations ?? 40;
+    el('reset').value = s?.resetMinutes ?? 60;
     el('shape').value = s?.shape === 'fill' ? 'fill' : 'tree';
     showAudio(audioOf(s?.audio));
     pickers.model = picker(el('model'), {

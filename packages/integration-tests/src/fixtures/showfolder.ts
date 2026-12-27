@@ -29,6 +29,11 @@ export interface FixtureShowOptions {
     stringType?: string;
     /** More elements to put inside the model, e.g. a <dimmingCurve> or a <ControllerConnection>. */
     modelInnerXml?: string;
+    /**
+     * <model> elements to use in place of the one line. `{controller}` in it
+     * becomes the controller's name.
+     */
+    modelsXml?: string;
 }
 
 export interface FixtureShow {
@@ -64,10 +69,15 @@ export async function createFixtureShow(opts: FixtureShowOptions = {}): Promise<
 </Networks>
 `;
 
+    const models =
+        opts.modelsXml !== undefined
+            ? opts.modelsXml.replaceAll('{controller}', name)
+            : `<model name="Line1" DisplayAs="Single Line" StringType="${opts.stringType ?? 'RGB Nodes'}" parm1="1" parm2="${pixels}" parm3="1" StartChannel="!${name}:1" Dir="L" Antialias="1" PixelSize="2" Transparency="0" LayoutGroup="Default" Controller="${name}" WorldPosX="0" WorldPosY="0" WorldPosZ="0" ScaleX="1" ScaleY="1" ScaleZ="1" RotateX="0" RotateY="0" RotateZ="0" versionNumber="7" StartSide="B">${opts.subModelsXml ?? ""}${opts.modelInnerXml ?? ""}</model>`;
+
     const rgbeffects = `<?xml version="1.0" encoding="UTF-8"?>
 <xrgb>
   <models>
-    <model name="Line1" DisplayAs="Single Line" StringType="${opts.stringType ?? 'RGB Nodes'}" parm1="1" parm2="${pixels}" parm3="1" StartChannel="!${name}:1" Dir="L" Antialias="1" PixelSize="2" Transparency="0" LayoutGroup="Default" Controller="${name}" WorldPosX="0" WorldPosY="0" WorldPosZ="0" ScaleX="1" ScaleY="1" ScaleZ="1" RotateX="0" RotateY="0" RotateZ="0" versionNumber="7" StartSide="B">${opts.subModelsXml ?? ""}${opts.modelInnerXml ?? ""}</model>
+    ${models}
   </models>
   ${opts.modelGroupsXml ?? ''}
   <layoutGroups/>

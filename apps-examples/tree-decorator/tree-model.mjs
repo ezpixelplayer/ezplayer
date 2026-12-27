@@ -153,6 +153,17 @@ export const NO_FX = {
     decorations: { brightness: 1, shake: 0 },
     star: { brightness: 1, sparkle: 0, flash: 0 },
 };
+/**
+ * Whether the tree should be lit, and whether it should be cleared, from what is going on around it.
+ * Lit while a visitor has the page open or within idleMs of the last activity (a change, an arrival, a
+ * departure); cleared when nobody has been around for resetMs. 0 for either means never.
+ */
+export function attention({ now, visitors, lastActivity, idleMs, resetMs }) {
+    if (visitors > 0) return { lit: true, clear: false };
+    const quiet = now - lastActivity;
+    return { lit: idleMs <= 0 || quiet < idleMs, clear: resetMs > 0 && quiet > resetMs };
+}
+
 const WHITE = [255, 255, 255];
 const SHAKE_MAX = 0.35; // of an ornament's radius
 const SHAKE_HOLD = 2; // frames an ornament keeps one jitter, so it vibrates rather than blurs
@@ -257,6 +268,13 @@ export class Tree {
 
     snapshot() {
         return { treeColor: this.color, starColor: this.starColor, decorations: this.decorations, nextId: this.nextId };
+    }
+
+    /** Nothing a visitor has done is left: what `clear` leaves behind. */
+    get bare() {
+        return (
+            this.decorations.length === 0 && this.color === DEFAULT_TREE_COLOR && this.starColor === DEFAULT_STAR_COLOR
+        );
     }
 
     /** Whether buffer pixel (px, py) of w x h is tree, trunk or dark, for the current shape. */

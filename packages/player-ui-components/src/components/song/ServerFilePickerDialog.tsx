@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useDispatch } from 'react-redux';
 
 import {
@@ -13,6 +13,8 @@ import {
     ListItemText,
     Typography,
 } from '@mui/material';
+
+import { TextField } from '@ezplayer/shared-ui-components';
 
 import { AppDispatch, listShowFiles } from '../..';
 
@@ -31,20 +33,39 @@ export function ServerFilePickerDialog({ open, onClose, title, dir, onSelect }: 
     const dispatch = useDispatch<AppDispatch>();
     const [files, setFiles] = useState<string[] | undefined>(undefined);
     const [error, setError] = useState<string | undefined>(undefined);
+    const [search, setSearch] = useState('');
 
     useEffect(() => {
         if (!open) return;
         setFiles(undefined);
         setError(undefined);
+        setSearch('');
         dispatch(listShowFiles(dir))
             .unwrap()
             .then(setFiles)
             .catch((e) => setError(String(e?.message ?? e)));
     }, [open, dir, dispatch]);
 
+    const shownFiles = useMemo(() => {
+        const needle = search.trim().toLowerCase();
+        if (!files || !needle) return files ?? [];
+        return files.filter((name) => name.toLowerCase().includes(needle));
+    }, [files, search]);
+
     return (
         <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
             <DialogTitle>{title}</DialogTitle>
+            {!!files?.length && (
+                <TextField
+                    size="small"
+                    type="search"
+                    placeholder="Search files..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    autoFocus
+                    sx={{ mx: 3, mb: 2 }}
+                />
+            )}
             <DialogContent dividers sx={{ minHeight: 200, maxHeight: 400 }}>
                 {error ? (
                     <Typography color="error">{error}</Typography>
@@ -52,9 +73,11 @@ export function ServerFilePickerDialog({ open, onClose, title, dir, onSelect }: 
                     <CircularProgress size={24} />
                 ) : files.length === 0 ? (
                     <Typography color="text.secondary">No files found in the show folder.</Typography>
+                ) : shownFiles.length === 0 ? (
+                    <Typography color="text.secondary">No files match the search.</Typography>
                 ) : (
                     <List dense>
-                        {files.map((name) => (
+                        {shownFiles.map((name) => (
                             <ListItemButton
                                 key={name}
                                 onClick={() => {

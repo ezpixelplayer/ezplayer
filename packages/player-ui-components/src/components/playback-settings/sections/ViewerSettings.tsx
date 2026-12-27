@@ -57,16 +57,18 @@ const RepeatSpacingField: React.FC<{
     value: number;
     onCommit: (value: number) => void;
     helperText: string;
-}> = ({ value, onCommit, helperText }) => {
+    label?: string;
+    placeholder?: string;
+}> = ({ value, onCommit, helperText, label = 'Songs between repeats', placeholder = '0 (off)' }) => {
     const shown = value > 0 ? String(value) : '';
     const [local, setLocal] = useState(shown);
     useEffect(() => setLocal(shown), [shown]);
     return (
         <TextField
             size="small"
-            label="Songs between repeats"
+            label={label}
             value={local}
-            placeholder="0 (off)"
+            placeholder={placeholder}
             helperText={helperText}
             InputLabelProps={{ shrink: true }}
             inputProps={{ inputMode: 'numeric' }}
@@ -403,6 +405,13 @@ export const ViewerSettings: React.FC = () => {
                         value={settings.viewerControl.minSongsBetweenRepeats ?? 0}
                         onCommit={(n) => dispatch(playbackSettingsActions.setMinSongsBetweenRepeats(n))}
                         helperText="Viewer picks of a song that is playing, up next, already requested, or among this many recent songs are skipped, and playlists pass over a song a viewer just played. Leave blank for off."
+                    />
+                    <RepeatSpacingField
+                        label="Forget plays after (hours)"
+                        placeholder="6"
+                        value={settings.viewerControl.repeatForgetHours ?? 0}
+                        onCommit={(n) => dispatch(playbackSettingsActions.setRepeatForgetHours(n))}
+                        helperText="A song played longer ago than this may repeat however few songs have played since, so last night's closing songs can open tonight's show. Leave blank for 6 hours."
                     />
                     <TextField
                         select

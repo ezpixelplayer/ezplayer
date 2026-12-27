@@ -1,6 +1,16 @@
 import { PageHeader } from '@ezplayer/shared-ui-components';
 import CloseIcon from '@mui/icons-material/Close';
-import { Card, Dialog, DialogContent, DialogTitle, IconButton, Tooltip, Typography } from '@mui/material';
+import {
+    Card,
+    Dialog,
+    DialogContent,
+    DialogTitle,
+    IconButton,
+    SxProps,
+    Theme,
+    Tooltip,
+    Typography,
+} from '@mui/material';
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box } from '../box/Box';
@@ -21,6 +31,8 @@ export type SettingsSection =
           title?: string;
           /** JSX shown inside the dialog. Wrapped by the drawer's SectionDialog. */
           content: React.ReactNode;
+          /** Overrides the dialog frame's size, e.g. to match dialogs the content opens itself. */
+          dialogPaperSx?: SxProps<Theme>;
       }
     | {
           key: string;
@@ -39,13 +51,14 @@ interface SettingsDrawerProps {
     sections: SettingsSection[];
 }
 
-const SectionDialog: React.FC<{ open: boolean; title: string; onClose: () => void; children: React.ReactNode }> = ({
-    open,
-    title,
-    onClose,
-    children,
-}) => (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: { maxHeight: '90vh' } }}>
+const SectionDialog: React.FC<{
+    open: boolean;
+    title: string;
+    onClose: () => void;
+    children: React.ReactNode;
+    paperSx?: SxProps<Theme>;
+}> = ({ open, title, onClose, children, paperSx }) => (
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth PaperProps={{ sx: paperSx ?? { maxHeight: '90vh' } }}>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <Typography variant="h5">{title}</Typography>
             <Tooltip title="Close">
@@ -139,6 +152,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({ title, statusAre
                         key={s.key}
                         open={activeDialog === s.key}
                         title={s.title ?? s.label}
+                        paperSx={s.dialogPaperSx}
                         onClose={closeActiveDialog}
                     >
                         {s.content}

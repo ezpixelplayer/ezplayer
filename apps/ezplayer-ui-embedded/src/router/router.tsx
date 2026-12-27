@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useSelector } from 'react-redux';
 import {
     AppsSettings,
+    APPS_DIALOG_PAPER_SX,
     APPS_SETTINGS_SECTION_KEY,
     AudioSettings,
     BrightnessSettings,
@@ -182,6 +183,7 @@ const EmbeddedSettingsPage = () => {
             label: 'Apps',
             icon: <AppsIcon sx={{ fontSize: 56 }} />,
             content: <AppsSettings />,
+            dialogPaperSx: APPS_DIALOG_PAPER_SX,
         },
         // Present only when available.
         shellSection,
