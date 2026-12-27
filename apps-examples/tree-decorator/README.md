@@ -2,9 +2,10 @@
 
 Visitors open the app's page on their phone, hang ornaments on a tree, recolor the tree and its star,
 and watch it light up on the display. The tree is painted onto a model the owner picks: a matrix, a
-strand tree, a mega tree, a custom model, anything with a render buffer. While nobody has changed
-anything for the player's idle time, the show gets the model back; the decorations are kept and light
-up again with the next change. Plain Node (22+), no dependencies: it is built on the player's app
+strand tree, a mega tree, a custom model, anything with a render buffer. The tree lights up when a
+visitor opens the page; once the pages are closed and the player's idle time has passed, the show gets
+the model back. The decorations are kept and light up again with the next visitor, until nobody has
+been around for the owner's "clear after" time. Plain Node (22+), no dependencies: it is built on the player's app
 library (`EZP_APP_LIB`, see the manual's "Writing an app"), which does the settings, events, status,
 leases, defaults, audio and the frame loop, so the app itself is the tree and what visitors do to it.
 
@@ -23,6 +24,8 @@ Open the instance's settings page (the gear on the Apps tile) on the home networ
   pixel, for models that already look like a tree. The page suggests one from the model's type when a
   model is picked; change it if it guessed wrong.
 - **Max decorations**: how many ornaments the tree holds (5 to 100).
+- **Clear the tree after**: minutes with no page open and no change before the ornaments and colors
+  are reset for the next visitor (default 60; 0 keeps them forever).
 - **Audio**: with _React to the show's audio_ on, four effects follow the player's audio analysis,
   each switchable per target: **Shake** (the lows vibrate the decorations by up to a third of their
   radius), **Throb** (the mids pulse the brightness of the tree, the star and/or the decorations
@@ -34,6 +37,8 @@ Open the instance's settings page (the gear on the Apps tile) on the home networ
   flash }`; an old `audio: true` means on with the defaults.
 
 The frame rate and the idle time are the player's app defaults (Apps → Options), shown on the page.
+Visitors count as present while their page is open (the player drops a page it has not heard from
+for 20 seconds), so the tree stays lit while anyone is looking at it.
 
 ## Events the page sends
 

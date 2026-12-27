@@ -24,7 +24,7 @@ import {
     Paper,
     TableSortLabel,
 } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { startTransition, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
@@ -59,6 +59,46 @@ type PlaylistTableProps = {
     columns: PlaylistTableColumn[];
     onRowDoubleClick?: (params: { row: PlaylistRow }) => void;
     getRowId?: (row: PlaylistRow) => string | number;
+};
+
+const formatDuration = (seconds: number): string => {
+    const totalSeconds = Math.round(seconds);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const remainingSeconds = totalSeconds % 60;
+
+    if (hours > 0) {
+        return `${hours}h ${minutes}m ${remainingSeconds}s`;
+    }
+    return `${minutes}m ${remainingSeconds}s`;
+};
+
+const toPascalCase = (tags: string[]) => {
+    return tags.map((tag) => tag.charAt(0).toUpperCase() + tag.slice(1).toLowerCase()).join(',');
+};
+
+// Module scope: a component defined during render would remount every cell on each render.
+const RowWrapper = ({
+    row,
+    onOpen,
+    children,
+}: {
+    row: PlaylistRow;
+    onOpen: (playlistId: string) => void;
+    children: React.ReactNode;
+}) => {
+    return (
+        <Box
+            sx={{
+                width: '100%',
+                cursor: 'pointer',
+                userSelect: 'none',
+            }}
+            onDoubleClick={() => onOpen(row.id)}
+        >
+            {children}
+        </Box>
+    );
 };
 
 function PlaylistTable({ rows, columns, onRowDoubleClick, getRowId }: PlaylistTableProps) {
@@ -186,7 +226,6 @@ function PlaylistTable({ rows, columns, onRowDoubleClick, getRowId }: PlaylistTa
 export function PlaylistList({ title, statusArea }: PlaylistListProps) {
     const [openDialog, setOpenDialog] = useState(false);
     const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
-    const [rows, setRows] = useState<PlaylistRow[]>([]);
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedFilterTags, setSelectedFilterTags] = useState<string[]>([]);
     const [tagInputValue, setTagInputValue] = useState('');
@@ -246,10 +285,6 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
         }
     };
 
-    const toPascalCase = (tags: string[]) => {
-        return tags.map((tag) => tag.charAt(0).toUpperCase() + tag.slice(1).toLowerCase()).join(',');
-    };
-
     const handleConfirmDelete = async () => {
         if (!selectedPlaylistId) return;
 
@@ -307,40 +342,17 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
         navigate(`${routeBase}${ROUTES.CREATE_EDIT_PLAYLIST}/${playlistId}`);
     };
 
-    const formatDuration = (seconds: number): string => {
-        const totalSeconds = Math.round(seconds);
-        const hours = Math.floor(totalSeconds / 3600);
-        const minutes = Math.floor((totalSeconds % 3600) / 60);
-        const remainingSeconds = totalSeconds % 60;
-
-        if (hours > 0) {
-            return `${hours}h ${minutes}m ${remainingSeconds}s`;
-        }
-        return `${minutes}m ${remainingSeconds}s`;
-    };
-
-    const RowWrapper = ({ row, children }: { row: PlaylistRow; children: React.ReactNode }) => {
-        return (
-            <Box
-                sx={{
-                    width: '100%',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                }}
-                onDoubleClick={() => navigate(`${routeBase}${ROUTES.CREATE_EDIT_PLAYLIST}/${row.id}`)}
-            >
-                {children}
-            </Box>
-        );
-    };
-
     const columns: PlaylistTableColumn[] = [
         {
             field: 'title',
             headerName: 'PLAYLIST',
             flex: 1,
             minWidth: 200,
-            renderCell: (params: { row: PlaylistRow }) => <RowWrapper row={params.row}>{params.row.title}</RowWrapper>,
+            renderCell: (params: { row: PlaylistRow }) => (
+                <RowWrapper row={params.row} onOpen={handleEditPlaylistClick}>
+                    {params.row.title}
+                </RowWrapper>
+            ),
         },
         {
             field: 'tags',
@@ -348,7 +360,7 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
             flex: 1,
             minWidth: 150,
             renderCell: (params: { row: PlaylistRow }) => (
-                <RowWrapper row={params.row}>
+                <RowWrapper row={params.row} onOpen={handleEditPlaylistClick}>
                     <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                         {params.row.tags && params.row.tags.length > 0
                             ? params.row.tags.split(',').map((tag: string, index: number) => (
@@ -378,7 +390,9 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
             flex: 0.4,
             minWidth: 80,
             renderCell: (params: { row: PlaylistRow }) => (
-                <RowWrapper row={params.row}>{params.row.duration}</RowWrapper>
+                <RowWrapper row={params.row} onOpen={handleEditPlaylistClick}>
+                    {params.row.duration}
+                </RowWrapper>
             ),
         },
         {
@@ -386,7 +400,11 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
             headerName: 'SONGS COUNT',
             flex: 0.4,
             minWidth: 80,
-            renderCell: (params: { row: PlaylistRow }) => <RowWrapper row={params.row}>{params.row.items}</RowWrapper>,
+            renderCell: (params: { row: PlaylistRow }) => (
+                <RowWrapper row={params.row} onOpen={handleEditPlaylistClick}>
+                    {params.row.items}
+                </RowWrapper>
+            ),
         },
         {
             field: 'actions',
@@ -430,51 +448,50 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
     ];
 
     const handleSearchChange = (value: string) => {
-        setSearchQuery(value);
+        // Low priority: the table re-render must not block the next keystroke.
+        startTransition(() => setSearchQuery(value));
     };
     const handleCreatePlaylistClick = () => {
         navigate(`${routeBase}${ROUTES.CREATE_EDIT_PLAYLIST}/-1`); // -1 means "new" — back-end picks a real id on save.
     };
 
-    useEffect(() => {
+    // Durations walk every song of every playlist, so they are not recomputed per keystroke.
+    const allRows = useMemo<PlaylistRow[]>(() => {
         const calculatePlaylistDuration = (playlist: PlaylistRecord): number => {
             if (!playlist?.items) return 0;
 
             return getPlaylistDurationMS(sequenceData ?? [], playlist, []).totalMS / 1000;
         };
 
-        const getPlaylists = async () => {
-            const playlistsRows = playlistRecords.map((playlist: PlaylistRecord) => ({
-                id: playlist.id,
-                title: playlist.title,
-                tags: toPascalCase(playlist.tags),
-                duration: formatDuration(calculatePlaylistDuration(playlist)),
-                items: playlist.items.length,
-            }));
+        return playlistRecords.map((playlist: PlaylistRecord) => ({
+            id: playlist.id,
+            title: playlist.title,
+            tags: toPascalCase(playlist.tags),
+            duration: formatDuration(calculatePlaylistDuration(playlist)),
+            items: playlist.items.length,
+        }));
+    }, [playlistRecords, sequenceData]);
 
-            // Filter by both title and tags
-            const filteredRows = playlistsRows.filter((playlist) => {
-                const matchesTitle = playlist.title.toLowerCase().includes(searchQuery.toLowerCase());
+    // Filter by both title and tags
+    const rows = useMemo(() => {
+        return allRows.filter((playlist) => {
+            const matchesTitle = playlist.title.toLowerCase().includes(searchQuery.toLowerCase());
 
-                // Tag filtering logic
-                let matchesTags = true;
-                if (selectedFilterTags.length > 0) {
-                    // Check if playlist has ANY of the selected tags
-                    matchesTags = selectedFilterTags.some((filterTag) =>
-                        playlist.tags.toLowerCase().includes(filterTag.toLowerCase()),
-                    );
-                } else if (tagInputValue) {
-                    // If there's tag input text but no selected tags, search for partial matches
-                    matchesTags = playlist.tags.toLowerCase().includes(tagInputValue.toLowerCase());
-                }
+            // Tag filtering logic
+            let matchesTags = true;
+            if (selectedFilterTags.length > 0) {
+                // Check if playlist has ANY of the selected tags
+                matchesTags = selectedFilterTags.some((filterTag) =>
+                    playlist.tags.toLowerCase().includes(filterTag.toLowerCase()),
+                );
+            } else if (tagInputValue) {
+                // If there's tag input text but no selected tags, search for partial matches
+                matchesTags = playlist.tags.toLowerCase().includes(tagInputValue.toLowerCase());
+            }
 
-                return matchesTitle && matchesTags;
-            });
-
-            setRows(filteredRows);
-        };
-        getPlaylists();
-    }, [searchQuery, selectedFilterTags, tagInputValue, playlistRecords, sequenceData]);
+            return matchesTitle && matchesTags;
+        });
+    }, [allRows, searchQuery, selectedFilterTags, tagInputValue]);
 
     const handleClose = () => {
         setOpenDialog(false);
@@ -562,9 +579,8 @@ export function PlaylistList({ title, statusArea }: PlaylistListProps) {
                             size="small"
                             options={availableTags}
                             value={selectedFilterTags}
-                            inputValue={tagInputValue}
                             onInputChange={(_, newInputValue) => {
-                                setTagInputValue(newInputValue);
+                                startTransition(() => setTagInputValue(newInputValue));
                             }}
                             onChange={(_, newValue) => {
                                 setSelectedFilterTags(newValue);
