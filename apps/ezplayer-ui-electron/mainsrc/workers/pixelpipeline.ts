@@ -108,15 +108,23 @@ export interface ComposeArgs {
     idle?: boolean;
 }
 
-/** A run of a model's nodes sent to a controller at channels other than the model's own. */
+/**
+ * A piece of a rewired model's wire, sent to a controller at channels other
+ * than the model's own: black positions, a run of nodes, black positions.
+ */
 export interface WiredRun {
     model: string;
     nodeStart: number;
+    /** Zero for a piece that is black only. */
     nodeCount: number;
     /** Controller name. */
     controller: string;
-    /** Absolute 1-based channel of the first node. */
+    /** Absolute 1-based channel of the piece's first position. */
     channel: number;
+    nullBefore?: number;
+    nullAfter?: number;
+    /** The nodes go out last to first. */
+    reverse?: boolean;
 }
 
 let nextPipelineId = 1;
@@ -340,20 +348,31 @@ export class PixelPipeline {
         if (key === this.pushedKey) return;
         this.pushedKey = key;
         const has = Object.keys(adjust).length > 0;
+        const cpnOf = new Map(this.layout.models.map((m) => [m.name, m.codec.channelsPerNode]));
         const specs = this.outputSpecs.map((s): OutputSpec => {
-            const place = this.wired
-                .filter((w) => w.controller === s.id)
-                .map((w) => ({
-                    model: w.model,
-                    nodeStart: w.nodeStart,
-                    nodeCount: w.nodeCount,
-                    dstOffset: w.channel - 1 - s.channelStart,
-                }))
-                .filter((seg) => seg.dstOffset >= 0);
+            const place: NonNullable<OutputSpec['place']> = [];
+            const clear: NonNullable<OutputSpec['clear']> = [];
+            for (const w of this.wired) {
+                const cpn = cpnOf.get(w.model);
+                const dst = w.channel - 1 - s.channelStart;
+                if (w.controller !== s.id || !cpn || dst < 0) continue;
+                const before = (w.nullBefore ?? 0) * cpn;
+                // The whole piece is the plan's: nothing else may write there, so its black stays black.
+                clear.push({ dstOffset: dst, count: before + (w.nodeCount + (w.nullAfter ?? 0)) * cpn });
+                if (w.nodeCount > 0)
+                    place.push({
+                        model: w.model,
+                        nodeStart: w.nodeStart,
+                        nodeCount: w.nodeCount,
+                        dstOffset: dst + before,
+                        ...(w.reverse ? { reverse: true } : {}),
+                    });
+            }
             return {
                 ...s,
                 ...(has ? { adjust } : {}),
                 ...(place.length ? { place } : {}),
+                ...(clear.length ? { clear } : {}),
                 ...(this.skipModels.length ? { skipModels: this.skipModels } : {}),
             };
         });
@@ -482,7 +501,16 @@ export class PixelPipeline {
         if (this.closed) return undefined;
         const desc = await this.descriptorFor(fseqfile, header);
         if (desc.source === 'pinned' || !desc.source) {
-            const modelEnd = Math.max(0, ...desc.models.map((m) => m.startChannel + m.nodeCount * m.channelsPerNode));
+            // A model's runs can end past its node count: a custom model that skips node numbers has channel holes.
+            const modelEnd = Math.max(
+                0,
+                ...desc.models.map((m) =>
+                    Math.max(
+                        m.startChannel + m.nodeCount * m.channelsPerNode,
+                        ...(m.runs ?? []).map((r) => r.channelStart + r.nodeCount * m.channelsPerNode),
+                    ),
+                ),
+            );
             if (header.channels !== desc.totalChannels && header.channels !== modelEnd) {
                 this.log(
                     'warn',

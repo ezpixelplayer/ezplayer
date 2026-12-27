@@ -209,4 +209,29 @@ describe('OutputMap', () => {
             12, 11, 10, 9, 8, 7, // nodes 3 then 2 (reversed), BGR
         ]);
     });
+
+    it('keeps raw pass-through out of cleared ranges, so what a placed run leaves there is black', () => {
+        // Channels 3..5 belong to no model: the frame carries them raw.
+        const layout = compileLayout([model('A', 0, 1), model('B', 6, 2)], { channelCeiling: 12 });
+        const frame = new Uint8Array(layout.frameBytes);
+        frame.set([1, 2, 3]);
+        frame.set([4, 5, 6, 7, 8, 9], layout.models[1].nodeStart * 3);
+        frame.set([90, 91, 92], layout.rawOffset);
+        const wire = new Uint8Array(12);
+        const plain = compileOutputMap(layout, [{ id: 'c', channelStart: 0, channelCount: 12 }]);
+        applyOutput(plain.outputs[0], 3, frame, 0, wire);
+        expect(Array.from(wire)).toEqual([1, 2, 3, 90, 91, 92, 4, 5, 6, 7, 8, 9]);
+        // B rewired: black where the raw channels were, then its nodes in reverse.
+        const omap = compileOutputMap(layout, [
+            {
+                id: 'c',
+                channelStart: 0,
+                channelCount: 12,
+                place: [{ model: 'B', nodeStart: 0, nodeCount: 2, dstOffset: 6, reverse: true }],
+                clear: [{ dstOffset: 3, count: 9 }],
+            },
+        ]);
+        applyOutput(omap.outputs[0], 3, frame, 0, wire);
+        expect(Array.from(wire)).toEqual([1, 2, 3, 0, 0, 0, 7, 8, 9, 4, 5, 6]);
+    });
 });

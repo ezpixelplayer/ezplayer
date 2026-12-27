@@ -125,7 +125,7 @@ import { isIPv4 } from 'node:net';
 import { OverallFrameSendStats, resetFrameSendStats, xbusySleep } from './framesend';
 import { PixelPipeline, blendModeFromSettings } from './pixelpipeline';
 import type { OverlayCommand, OverlayResult } from './overlaytypes';
-import { TestTweakService, type TestTweakCommand, type TestTweakResult } from './testtweak';
+import { TestTweakService, wireExtentOf, type TestTweakCommand, type TestTweakResult } from './testtweak';
 import { AudioInject } from './audioinject';
 import type { AudioCommand, AudioResult } from './audiotypes';
 import { MultiSyncSender, type MultiSyncConfig, type SyncFrameInfo } from './multisync';
@@ -2690,12 +2690,12 @@ function buildSerialIntent(models: XlModelChannelInfo[]): Map<string, Controller
             models: g.models.map((m) => m.name),
             modelChannels: g.models.map((m) => ({
                 name: m.name,
-                startChannel: m.startChannel,
-                channels: m.channelCount,
+                startChannel: wireExtentOf(m).startChannel,
+                channels: wireExtentOf(m).channels,
             })),
             // The span the port must carry: frame start through the last
             // model's last channel (gaps between models included).
-            channels: last.startChannel + last.channelCount - startChannel,
+            channels: wireEndOf(last) - startChannel,
             startChannel,
             // The name is the controller's own: xLights writes whichever
             // spelling the target's capability list declares (a Falcon "dmx",
@@ -2744,17 +2744,25 @@ function xlControllerOutputs(c: XlControllerInfo): ControllerOutputIntent[] | un
     ];
 }
 
+/** The channel after a model's last on the wire (1-based). */
+function wireEndOf(m: XlModelChannelInfo): number {
+    const wire = wireExtentOf(m);
+    return wire.startChannel + wire.channels;
+}
+
 /** One model's rich upload intent. Absent fields stay absent — set-vs-unset
  *  semantics matter downstream. Protocol may be '' when xLights has none. */
 function modelIntentOf(m: XlModelChannelInfo): ControllerModelIntent {
     const cc = m.controllerConnection;
+    // A port is sized from the wire: a custom model that skips node numbers has more positions than nodes.
+    const wire = wireExtentOf(m);
     const intent: ControllerModelIntent = {
         name: m.name,
         controllerPort: m.controllerPort,
         protocol: m.controllerProtocol || '',
-        startChannel: m.startChannel,
-        nodeCount: m.nodeCount,
-        channels: m.channelCount,
+        startChannel: wire.startChannel,
+        nodeCount: wire.nodeCount,
+        channels: wire.channels,
     };
     // Downstream sizing (per-string channel spans) must not guess 3 for RGBW.
     if (m.nodeCount > 0 && m.channelCount % m.nodeCount === 0) {
@@ -2784,7 +2792,7 @@ function modelIntentOf(m: XlModelChannelInfo): ControllerModelIntent {
         m.stringNodeCounts.length === m.numPhysicalStrings
     ) {
         intent.stringStartChannels = m.stringStartChannels;
-        intent.stringNodeCounts = m.stringNodeCounts;
+        intent.stringNodeCounts = wire.stringNodeCounts;
     }
     return intent;
 }
@@ -2866,7 +2874,7 @@ function buildMatrixIntents(
             port: g.port,
             models: g.models.map((m) => m.name),
             startChannel: first.startChannel,
-            channels: last.startChannel + last.channelCount - first.startChannel,
+            channels: wireEndOf(last) - first.startChannel,
             protocol: first.controllerProtocol,
             ...matrixSize(first, verticalMatrices.has(first.name)),
         });

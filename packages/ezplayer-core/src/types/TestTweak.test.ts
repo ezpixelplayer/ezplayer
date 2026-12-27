@@ -24,6 +24,7 @@ import {
     splitChunkAt,
     splitIntoStrings,
     validateChunks,
+    xlightsChunks,
     type ModelPortChunk,
     type TestTweakDoc,
     type TweakModelInfo,
@@ -228,6 +229,45 @@ describe('chunks', () => {
         expect(nextOrderOnPort(doc, 'C1', 1)).toBe(110);
         expect(nextOrderOnPort(doc, 'C1', 9)).toBe(10);
     });
+
+    it('takes a dropped chunk without a port, and keeps it off the port chains', () => {
+        const chunks = [chunk(0, 40, 1, 10), { ...chunk(40, 1, 0, 0, ''), drop: true }, chunk(41, 59, 1, 20)];
+        expect(validateChunks('M', chunks, 100)).toEqual([]);
+        const chains = portChains({ ...emptyTestTweakDoc(), models: { M: { chunks } } });
+        expect(chains.length).toBe(1);
+        expect(chains[0].pixels).toBe(99);
+        expect(normalizeTestTweakDoc({ models: { M: { chunks } } }).models.M.chunks![1].drop).toBe(true);
+    });
+
+    it('restates the xLights wiring, with the skipped positions of a custom model as black pixels', () => {
+        const info = {
+            name: 'M',
+            nodeCount: 10,
+            stringNodeCounts: [5, 5],
+            controller: 'C1',
+            port: 5,
+            smartRemote: 2,
+        } as TweakModelInfo;
+        expect(xlightsChunks(info)).toEqual([
+            { nodeStart: 0, nodeCount: 5, controller: 'C1', port: 5, order: 10, smartRemote: 2 },
+            { nodeStart: 5, nodeCount: 5, controller: 'C1', port: 6, order: 10, smartRemote: 2 },
+        ]);
+        const holey = {
+            name: 'H',
+            nodeCount: 6,
+            stringNodeCounts: [4, 2],
+            xlWire: [[{ nodeCount: 3, nullAfter: 1 }, { nodeCount: 1 }], [{ nodeCount: 2, nullBefore: 1 }]],
+            controller: 'C1',
+            port: 5,
+        } as TweakModelInfo;
+        const chunks = xlightsChunks(holey);
+        expect(chunks).toEqual([
+            { nodeStart: 0, nodeCount: 3, controller: 'C1', port: 5, order: 10, nullAfter: 1 },
+            { nodeStart: 3, nodeCount: 1, controller: 'C1', port: 5, order: 20 },
+            { nodeStart: 4, nodeCount: 2, controller: 'C1', port: 6, order: 10, nullBefore: 1 },
+        ]);
+        expect(validateChunks('H', chunks, 6)).toEqual([]);
+    });
 });
 
 describe('planChunkWiring', () => {
@@ -263,6 +303,65 @@ describe('planChunkWiring', () => {
         expect(plan.strings.map((s) => [s.port, s.nodeStart, s.nodeCount, s.channel])).toEqual([
             [1, 0, 60, 1],
             [2, 60, 40, 181],
+        ]);
+    });
+
+    it('gives black pixels channels of their own, from what a dropped node frees', () => {
+        // Node 41 is not sent and a black pixel stands in for it: the wire is as long as before.
+        const plan = planChunkWiring(
+            docOf({
+                A: {
+                    chunks: [
+                        chunk(0, 40, 1, 10),
+                        { ...chunk(40, 1, 0, 0, ''), drop: true },
+                        { ...chunk(41, 59, 1, 20), nullBefore: 1 },
+                    ],
+                },
+            }),
+            models,
+        );
+        expect(plan.problems).toEqual([]);
+        expect(plan.overridden).toEqual(['A']);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel, s.nullBefore ?? 0])).toEqual([
+            [0, 40, 1, 0],
+            [41, 59, 121, 1],
+        ]);
+    });
+
+    it('needs room for an added black pixel, and takes it from spare channels', () => {
+        const doc = docOf({ A: { chunks: [{ ...chunk(0, 100, 1, 10), nullAfter: 1 }] } });
+        const full = planChunkWiring(doc, models);
+        expect(full.overridden).toEqual([]);
+        expect(full.problems.map((p) => p.model)).toEqual(['A']);
+
+        const plan = planChunkWiring(doc, models, { C1: [{ channel: 451, count: 30 }] });
+        expect(plan.problems).toEqual([]);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel, s.nullAfter ?? 0])).toEqual([
+            [0, 100, 1, 0],
+            // The black pixel alone, on the first spare channels.
+            [100, 0, 451, 1],
+        ]);
+    });
+
+    it('lays a model whose wire has more positions than nodes back into its own channels', () => {
+        // Six positions for four nodes: a custom model that skips two node numbers.
+        const holey: WiringModel = {
+            name: 'H',
+            controller: 'C1',
+            nodeCount: 4,
+            channelsPerNode: 3,
+            spans: [{ nodeStart: 0, nodeCount: 6, channel: 2001 }],
+        };
+        const plan = planChunkWiring(
+            docOf({
+                H: { chunks: [{ ...chunk(0, 2, 1, 10), nullBefore: 1, nullAfter: 1 }, chunk(2, 2, 1, 20)] },
+            }),
+            [...models, holey],
+        );
+        expect(plan.problems).toEqual([]);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel])).toEqual([
+            [0, 2, 2001],
+            [2, 2, 2013],
         ]);
     });
 
@@ -314,7 +413,7 @@ describe('planChunkWiring', () => {
         expect(plan.problems.length).toBe(1);
     });
 
-    it('splits a chunk across free blocks and keeps nulls at its ends', () => {
+    it('splits a chunk across free blocks, black at its ends, a reversed one last nodes first', () => {
         const split: WiringModel[] = [
             {
                 name: 'S',
@@ -330,32 +429,14 @@ describe('planChunkWiring', () => {
         const plan = planChunkWiring(
             docOf({ S: { chunks: [{ ...chunk(0, 6, 1, 10), nullBefore: 1, nullAfter: 2, reverse: true }] } }),
             split,
+            { C1: [{ channel: 201, count: 9 }] },
         );
+        expect(plan.problems).toEqual([]);
+        const piece = { model: 'S', chunkIndex: 0, controller: 'C1', port: 1, smartRemote: 0, reverse: true };
         expect(plan.strings).toEqual([
-            {
-                model: 'S',
-                chunkIndex: 0,
-                controller: 'C1',
-                port: 1,
-                smartRemote: 0,
-                nodeStart: 0,
-                nodeCount: 3,
-                channel: 1,
-                nullBefore: 1,
-                reverse: true,
-            },
-            {
-                model: 'S',
-                chunkIndex: 0,
-                controller: 'C1',
-                port: 1,
-                smartRemote: 0,
-                nodeStart: 3,
-                nodeCount: 3,
-                channel: 101,
-                nullAfter: 2,
-                reverse: true,
-            },
+            { ...piece, nodeStart: 4, nodeCount: 2, channel: 1, nullBefore: 1 },
+            { ...piece, nodeStart: 1, nodeCount: 3, channel: 101 },
+            { ...piece, nodeStart: 0, nodeCount: 1, channel: 201, nullAfter: 2 },
         ]);
     });
 });

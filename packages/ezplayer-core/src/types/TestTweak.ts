@@ -151,10 +151,18 @@ export interface ModelPortChunk {
     order: number;
     /** Smart remote / receiver on the port, 0 for none. */
     smartRemote?: number;
-    /** Black pixels before / after the chunk on the wire. */
+    /**
+     * Black pixels before / after the chunk on the wire.  The player sends
+     * them: the controller is only told a longer string.
+     */
     nullBefore?: number;
     nullAfter?: number;
     reverse?: boolean;
+    /**
+     * These nodes are not on the wire: nothing is sent for them, and the
+     * chunk needs no port.  The pixels after them close up.
+     */
+    drop?: boolean;
 }
 
 /**
@@ -267,6 +275,7 @@ function normalizeChunk(v: unknown): ModelPortChunk | undefined {
     const na = int(v.nullAfter, 0, 10000);
     if (na) c.nullAfter = na;
     if (v.reverse === true) c.reverse = true;
+    if (v.drop === true) c.drop = true;
     return c;
 }
 
@@ -790,6 +799,38 @@ export function mergeChunkWithNext(chunks: ModelPortChunk[], index: number): Mod
     return [...chunks.slice(0, index), merged, ...chunks.slice(index + 2)];
 }
 
+/**
+ * Chunks that restate a model's xLights wiring: one per string, on consecutive
+ * ports from the model's own.  A Custom model that skips node numbers gets a
+ * chunk per run of nodes, with the skipped positions as black pixels, so the
+ * wire comes out as xLights has it; joining the chunks closes the gaps.
+ */
+export function xlightsChunks(m: TweakModelInfo): ModelPortChunk[] {
+    const strings: XlWireRun[][] = m.xlWire ?? m.stringNodeCounts.map((n) => [{ nodeCount: n }]);
+    const out: ModelPortChunk[] = [];
+    let node = 0;
+    let string = 0;
+    for (const runs of strings) {
+        const live = runs.filter((r) => r.nodeCount > 0);
+        if (!live.length) continue;
+        live.forEach((r, j) => {
+            out.push({
+                nodeStart: node,
+                nodeCount: r.nodeCount,
+                controller: m.controller,
+                port: m.port > 0 ? m.port + string : 0,
+                order: 10 * (j + 1),
+                ...(m.smartRemote ? { smartRemote: m.smartRemote } : {}),
+                ...(r.nullBefore ? { nullBefore: r.nullBefore } : {}),
+                ...(r.nullAfter ? { nullAfter: r.nullAfter } : {}),
+            });
+            node += r.nodeCount;
+        });
+        ++string;
+    }
+    return out;
+}
+
 export interface ChunkProblem {
     model: string;
     /** Index into the model's chunks, when the problem is about one chunk. */
@@ -809,7 +850,8 @@ export function validateChunks(model: string, chunks: ModelPortChunk[], nodeCoun
             problems.push({ model, chunk: i, message: `nodes ${cursor + 1}-${c.nodeStart} are not in any chunk` });
         if (c.nodeStart + c.nodeCount > nodeCount)
             problems.push({ model, chunk: i, message: `runs past the model's ${nodeCount} nodes` });
-        if (!c.controller || c.port <= 0) problems.push({ model, chunk: i, message: 'has no controller port' });
+        if (!c.drop && (!c.controller || c.port <= 0))
+            problems.push({ model, chunk: i, message: 'has no controller port' });
         cursor = Math.max(cursor, c.nodeStart + c.nodeCount);
     }
     if (cursor < nodeCount && chunks.length)
@@ -845,7 +887,7 @@ export function portChains(doc: TestTweakDoc): PortChain[] {
         const chunks = doc.models[model].chunks;
         if (!chunks) continue;
         chunks.forEach((chunk, chunkIndex) => {
-            if (!chunk.controller || chunk.port <= 0) return;
+            if (chunk.drop || !chunk.controller || chunk.port <= 0) return;
             const sr = chunk.smartRemote ?? 0;
             const key = `${chunk.controller}\u0000${chunk.port}\u0000${sr}`;
             let chain = byKey.get(key);
@@ -875,7 +917,7 @@ export function nextOrderOnPort(doc: TestTweakDoc, controller: string, port: num
     let max = 0;
     for (const m of Object.values(doc.models)) {
         for (const c of m.chunks ?? []) {
-            if (c.controller === controller && c.port === port && (c.smartRemote ?? 0) === smartRemote)
+            if (!c.drop && c.controller === controller && c.port === port && (c.smartRemote ?? 0) === smartRemote)
                 max = Math.max(max, c.order);
         }
     }
@@ -900,6 +942,13 @@ export function duplicateOrders(
 // What the player tells the screen about the show
 // ---------------------------------------------------------------------------
 
+/** A run of consecutive nodes on a string, with the positions around it that have no node. */
+export interface XlWireRun {
+    nodeCount: number;
+    nullBefore?: number;
+    nullAfter?: number;
+}
+
 /** A model as the Test + Tweak screen needs it. */
 export interface TweakModelInfo {
     name: string;
@@ -913,6 +962,12 @@ export interface TweakModelInfo {
     pixel: boolean;
     /** Node count of each physical string as xLights has it. */
     stringNodeCounts: number[];
+    /**
+     * Only for a Custom model that skips node numbers: each string as runs of
+     * nodes with the skipped positions between them.  The runs of a string add
+     * up to its stringNodeCounts entry.
+     */
+    xlWire?: XlWireRun[][];
     /** How many submodels the model has, when it has any. */
     subModels?: number;
     /** The xLights wiring: controller name ('' when unassigned), 1-based port (0 when none), smart remote. */
@@ -979,9 +1034,16 @@ export interface WiringModel {
     controller: string;
     nodeCount: number;
     channelsPerNode: number;
-    /** The model's channels as runs of nodes, absolute 1-based channels, in node order. */
+    /**
+     * The channels the model's wire takes up: runs of `nodeCount` positions
+     * from an absolute 1-based channel.  For a Custom model that skips node
+     * numbers these count the skipped positions too.
+     */
     spans: { nodeStart: number; nodeCount: number; channel: number }[];
 }
+
+/** Channels of a controller that nothing in the layout uses, absolute 1-based. */
+export type SpareChannels = Record<string, { channel: number; count: number }[]>;
 
 /** A chunk (or the part of one that fits a free block) with the channels it was given. */
 export interface WiredString {
@@ -991,11 +1053,14 @@ export interface WiredString {
     port: number;
     smartRemote: number;
     nodeStart: number;
+    /** Zero when the piece is black pixels only. */
     nodeCount: number;
-    /** Absolute 1-based channel of the first node. */
+    /** Absolute 1-based channel of the piece's first position, black pixels included. */
     channel: number;
+    /** Black positions before / after the nodes: sent by the player, on channels of their own. */
     nullBefore?: number;
     nullAfter?: number;
+    /** The nodes go out last to first.  Done by the player. */
     reverse?: boolean;
 }
 
@@ -1014,11 +1079,15 @@ export interface WiringPlan {
  * become a pool on the controller that carried them, and the chunks now
  * assigned to that controller are laid into the pool port by port, in wire
  * order.  So on each port, ascending start channel is ascending `order`,
- * which is the order controllers chain strings in.  A chunk that lands on a
- * controller with no room left (it moved in from elsewhere and nothing moved
- * out) is reported and its model keeps the xLights wiring.
+ * which is the order controllers chain strings in.
+ *
+ * Black pixels are positions like any other: the player sends them, so they
+ * take channels from the pool.  Dropped nodes take none.  `spare`, the
+ * channels of each controller that nothing uses, joins the pool.  A chunk
+ * that lands on a controller with no room left is reported and its model
+ * keeps the xLights wiring.
  */
-export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[]): WiringPlan {
+export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[], spare: SpareChannels = {}): WiringPlan {
     const problems: ChunkProblem[] = [];
     const byName = new Map(models.map((m) => [m.name, m]));
     let candidates = new Set<string>();
@@ -1040,6 +1109,11 @@ export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[]): Wirin
             for (const s of m.spans) pool.push({ channel: s.channel, count: s.nodeCount * m.channelsPerNode });
             pools.set(m.controller, pool);
         }
+        for (const [controller, blocks] of Object.entries(spare)) {
+            const pool = pools.get(controller) ?? [];
+            for (const b of blocks) pool.push({ channel: b.channel, count: b.count });
+            pools.set(controller, pool);
+        }
         for (const pool of pools.values()) pool.sort((a, b) => a.channel - b.channel);
 
         const subset: TestTweakDoc = {
@@ -1053,37 +1127,45 @@ export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[]): Wirin
             for (const e of chain.entries) {
                 const m = byName.get(e.model)!;
                 const cpn = m.channelsPerNode;
-                let node = e.chunk.nodeStart;
+                // The chunk on the wire is black, nodes, black; a piece is what fits one free block.
+                let before = e.chunk.nullBefore ?? 0;
                 let left = e.chunk.nodeCount;
-                let first = true;
-                while (left > 0) {
-                    // Skip blocks too small for even one node.
+                let after = e.chunk.nullAfter ?? 0;
+                while (before + left + after > 0) {
+                    // Skip blocks too small for even one position.
                     while (pool.length && pool[0].count < cpn) pool.shift();
                     const block = pool[0];
                     if (!block) {
                         failed.add(e.model);
                         break;
                     }
-                    const take = Math.min(left, Math.floor(block.count / cpn));
-                    const last = take === left;
+                    let room = Math.floor(block.count / cpn);
+                    const nb = Math.min(before, room);
+                    room -= nb;
+                    const take = before === nb ? Math.min(left, room) : 0;
+                    room -= take;
+                    const na = before === nb && take === left ? Math.min(after, room) : 0;
+                    const done = e.chunk.nodeCount - left;
                     strings.push({
                         model: e.model,
                         chunkIndex: e.chunkIndex,
                         controller: chain.controller,
                         port: chain.port,
                         smartRemote: chain.smartRemote,
-                        nodeStart: node,
+                        // A reversed chunk puts its last nodes on the wire first.
+                        nodeStart: e.chunk.nodeStart + (e.chunk.reverse ? left - take : done),
                         nodeCount: take,
                         channel: block.channel,
-                        ...(first && e.chunk.nullBefore ? { nullBefore: e.chunk.nullBefore } : {}),
-                        ...(last && e.chunk.nullAfter ? { nullAfter: e.chunk.nullAfter } : {}),
+                        ...(nb ? { nullBefore: nb } : {}),
+                        ...(na ? { nullAfter: na } : {}),
                         ...(e.chunk.reverse ? { reverse: true } : {}),
                     });
-                    block.channel += take * cpn;
-                    block.count -= take * cpn;
-                    node += take;
+                    const used = (nb + take + na) * cpn;
+                    block.channel += used;
+                    block.count -= used;
+                    before -= nb;
                     left -= take;
-                    first = false;
+                    after -= na;
                 }
             }
         }
@@ -1094,7 +1176,9 @@ export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[]): Wirin
         for (const name of failed) {
             problems.push({
                 model: name,
-                message: 'its controller has no free channels for it; it keeps the xLights wiring',
+                message:
+                    'its controller has no channels left for it (black pixels take channels too); ' +
+                    'it keeps the xLights wiring. Give the controller more channels in xLights.',
             });
         }
         candidates = new Set([...candidates].filter((n) => !failed.has(n)));
