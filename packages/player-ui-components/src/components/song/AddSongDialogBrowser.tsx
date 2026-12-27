@@ -29,6 +29,7 @@ import {
     uploadShowFiles,
 } from '../..';
 import { ServerFilePickerDialog } from './ServerFilePickerDialog';
+import { SongCheckWarnings, useSongCheck } from './SongCheckWarnings';
 import { saveErrorMessage, SongSaveProgress } from './SongSaveProgress';
 
 import { useDispatch, useSelector } from 'react-redux';
@@ -65,6 +66,10 @@ export function AddSongDialogBrowser({ onClose, open, title }: AddSongProps) {
     const [needValidFseqFile, setNeedValidFseqFile] = useState(false);
     const [needValidMp3File, setNeedValidMp3File] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const songWarnings = useSongCheck(
+        { fseq: fseqFile?.name ?? fseqPlayerName ?? undefined, audio: mp3File?.name ?? mp3PlayerName ?? undefined },
+        open,
+    );
     const [uploadingName, setUploadingName] = useState<string | null>(null);
 
     const [newSongData, setNewSongData] = useState({
@@ -314,6 +319,7 @@ export function AddSongDialogBrowser({ onClose, open, title }: AddSongProps) {
                                     {fseqFile?.name ?? fseqPlayerName ?? ''}
                                 </Typography>
                             </Box>
+                            <SongCheckWarnings warnings={songWarnings} kind="channels" />
                             {needValidFseqFile && (
                                 <Typography color="error" sx={{ mt: 1 }}>
                                     Please upload a valid .fseq file
@@ -340,6 +346,7 @@ export function AddSongDialogBrowser({ onClose, open, title }: AddSongProps) {
                                     {mp3File?.name ?? mp3PlayerName ?? ''}
                                 </Typography>
                             </Box>
+                            <SongCheckWarnings warnings={songWarnings} kind="duration" />
                             {needValidMp3File && (
                                 <Typography color="error" sx={{ mt: 1 }}>
                                     Please upload a supported audio file ({SUPPORTED_AUDIO_EXTENSIONS.join(', ')})

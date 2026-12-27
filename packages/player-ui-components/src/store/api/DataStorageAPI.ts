@@ -11,6 +11,8 @@ import type {
     PlaybackSettings,
     BatchImportSummary,
     AppSettingsCommand,
+    SongCheckRequest,
+    SongCheckWarning,
 } from '@ezplayer/ezplayer-core';
 
 import { AppDispatch } from '../..';
@@ -169,6 +171,10 @@ export interface DataStorageAPI {
         detectedArtist?: string;
         durationSecs?: number;
     }>;
+
+    /** Layout and duration warnings for a song: a saved one by id, with any
+     *  newly chosen show-folder files overriding its own. */
+    checkSongFiles?: (req: SongCheckRequest) => Promise<SongCheckWarning[]>;
 
     /** Tag metadata (title/artist/extracted cover art) for an audio file
      *  already in the show folder. */

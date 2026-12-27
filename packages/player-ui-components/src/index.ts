@@ -16,8 +16,7 @@ export { AddSongDialogBrowser } from './components/song/AddSongDialogBrowser';
 export { ServerFilePickerDialog } from './components/song/ServerFilePickerDialog';
 export { EditSongDetailsDialog } from './components/song/EditSongDetailsDialog';
 export { SongSaveProgress, describeSongSave, saveErrorMessage } from './components/song/SongSaveProgress';
-export { DurationMismatchWarning } from './components/song/DurationMismatchWarning';
-export { ChannelMismatchWarning } from './components/song/ChannelMismatchWarning';
+export { SongCheckWarnings, useSongCheck } from './components/song/SongCheckWarnings';
 export { DeleteSongDialog } from './components/song/DeleteSongDialog';
 export { BulkUploadDialog } from './components/song/BulkUploadDialog';
 export { UploadProgressDialog } from './components/song/UploadProgressDialog';
@@ -147,6 +146,7 @@ export {
     autodetectShowSequence,
     batchImportShowSequences,
     batchUploadImportShowSequences,
+    checkSongFiles,
     extractShowAudioMetadata,
     canUploadShowFiles,
     listShowFiles,

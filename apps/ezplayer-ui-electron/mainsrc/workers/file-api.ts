@@ -38,6 +38,7 @@ import { FSEQReaderAsync, type FSEQHeader } from '@ezplayer/epp';
 import type { SequenceRecord } from '@ezplayer/ezplayer-core';
 import { batchImportSequences } from '../data/batch-sequence-import.js';
 import { autoDetectSongFilesFromFseq, extractAudioTagMetadata } from '../data/song-file-autodetect.js';
+import { checkSongFiles } from '../data/song-checks.js';
 import { fileBaseName } from './pathnames.js';
 
 const FSEQ_COMPRESSION_NAMES = ['none', 'zstd', 'zlib'];
@@ -1039,6 +1040,47 @@ export async function audioMetadataCore(showFolder: string | undefined, audioNam
     };
 }
 
+/** A file a client names for checking: in the show folder, else by the same name in the media folder. */
+async function resolveCheckFile(
+    showFolder: string | undefined,
+    mediaFolder: string | undefined,
+    name: unknown,
+): Promise<string | undefined> {
+    if (typeof name !== 'string' || !name) return undefined;
+    const res = resolveNamed(showFolder, name);
+    const candidates = [
+        'target' in res ? res.target : undefined,
+        mediaFolder ? path.join(mediaFolder, path.basename(name)) : undefined,
+    ];
+    for (const c of candidates) {
+        if (!c) continue;
+        try {
+            await fsp.access(c);
+            return c;
+        } catch {
+            // try the next place
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Layout and duration warnings for a song. Body: `{ id?, fseq?, audio? }`; `id` names a
+ * saved song, and `fseq` / `audio` are show-folder names that override its files.
+ */
+export async function checkSongFilesCore(
+    deps: Pick<FileApiDeps, 'getShowFolder' | 'getSequences' | 'getMediaFolder'>,
+    body: unknown,
+): Promise<ProxyResult> {
+    const req = (body ?? {}) as { id?: unknown; fseq?: unknown; audio?: unknown };
+    const rec = typeof req.id === 'string' ? deps.getSequences()?.find((s) => s.id === req.id) : undefined;
+    const showFolder = deps.getShowFolder();
+    const mediaFolder = deps.getMediaFolder?.();
+    const fseq = (await resolveCheckFile(showFolder, undefined, req.fseq)) ?? rec?.files?.fseq;
+    const audio = (await resolveCheckFile(showFolder, mediaFolder, req.audio)) ?? rec?.files?.audio;
+    return { status: 200, body: { warnings: await checkSongFiles({ fseq, audio }) } };
+}
+
 /** Bulk-import `.fseq` files already present in the show folder (LAN / web UI).
  *  Body: `{ fseqNames: string[], companionAudioNames?: string[], allowExistingAudio?: boolean }`.
  *  Two audio modes:
@@ -1338,6 +1380,12 @@ export function registerSequenceApiRoutes(router: Router, deps: FileApiDeps): vo
             deps.getShowFolder(),
             (ctx.request.body as { audio?: unknown } | undefined)?.audio,
         );
+        ctx.status = res.status;
+        ctx.body = res.body;
+    });
+
+    router.post('/api/ezp/sequences/check', async (ctx) => {
+        const res = await checkSongFilesCore(deps, ctx.request.body);
         ctx.status = res.status;
         ctx.body = res.body;
     });

@@ -88,9 +88,11 @@ import {
     putSequencesCore,
     autodetectSequenceCore,
     audioMetadataCore,
+    checkSongFilesCore,
     batchImportSequencesCore,
     type FileApiDeps,
 } from './file-api.js';
+import { setSongCheckLayoutChannels } from '../data/song-checks.js';
 import { registerFppCompatRoutes } from './fppcompat/fpp-api.js';
 import {
     createProxyMiddleware,
@@ -529,6 +531,7 @@ parentPort.on('message', async (msg: MainToServerWorkerMessage) => {
             curPixelPool = undefined;
         }
         curPoolManifest = msg.manifest;
+        setSongCheckLayoutChannels(msg.manifest?.totalChannels);
     } else if (msg.type === 'updateFrameBuffer') {
         curFrameBuffer = msg.buffer;
     } else if (msg.type === 'updateAudioBuffer') {
@@ -1526,6 +1529,19 @@ async function dispatchProxyWrite(
         }
         if (pathStr === '/api/ezp/sequences/audio-metadata') {
             return proxyJson(await audioMetadataCore(showFolder, (parsed as { audio?: unknown } | undefined)?.audio));
+        }
+        if (pathStr === '/api/ezp/sequences/check') {
+            return proxyJson(
+                await checkSongFilesCore(
+                    {
+                        getShowFolder: () => showFolder,
+                        getSequences: () => wsBroadcaster.get('sequences') as SequenceRecord[] | undefined,
+                        getMediaFolder: () =>
+                            (wsBroadcaster.get('playbackSettings') as PlaybackSettings | undefined)?.mediaFolder,
+                    },
+                    parsed,
+                ),
+            );
         }
         if (pathStr === '/api/ezp/sequences/batch-import') {
             const deps: FileApiDeps = {

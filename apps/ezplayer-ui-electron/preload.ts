@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     selectFiles: (options?: FileSelectOptions) => ipcRenderer.invoke('dialog:openFile', options),
     autoDetectSongFilesFromFseq: (fseqPath: string) => ipcRenderer.invoke('ipcAutoDetectSongFilesFromFseq', fseqPath),
     extractAudioTagMetadata: (audioPath: string) => ipcRenderer.invoke('ipcExtractAudioTagMetadata', audioPath),
+    checkSongFiles: (req: { id?: string; fseq?: string; audio?: string }) =>
+        ipcRenderer.invoke('ipcCheckSongFiles', req),
     batchImportSequences: (fseqPaths: string[]) => ipcRenderer.invoke('ipcBatchImportSequences', fseqPaths),
     batchImportSequencesFromFolder: (folderPath: string) =>
         ipcRenderer.invoke('ipcBatchImportSequencesFromFolder', folderPath),

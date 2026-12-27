@@ -23,6 +23,7 @@ import type {
 } from './DataTypes';
 import type { ViewerStatsSummary } from '../util/viewerStats';
 import type { ControllerCommand, ControllerOpsState } from './ControllerOps';
+import type { SongCheckRequest, SongCheckWarning } from '../util/songChecks';
 
 export interface AudioDevice {
     deviceId: string;
@@ -74,10 +75,6 @@ export interface AutoDetectedSongFiles {
     detectedTitle?: string;
     detectedArtist?: string;
     durationSecs?: number;
-    /** Highest channel the FSEQ covers per its header; undefined when unknown. */
-    channelCount?: number;
-    /** Length in seconds of the detected audio file; undefined when unknown. */
-    audioDurationSecs?: number;
     /** True when the FSEQ header names an audio file that must be resolved. */
     audioRequired?: boolean;
     /** Basename of the audio file named in the FSEQ header, when present. */
@@ -89,8 +86,6 @@ export interface AudioTagMetadata {
     artist?: string;
     imageFile?: string;
     imageGeneratedFromAudio?: boolean;
-    /** Length in seconds of the audio file; undefined when unknown. */
-    durationSecs?: number;
 }
 
 export interface BatchImportFailure {
@@ -148,6 +143,8 @@ export interface EZPElectronAPI {
     selectFiles: (options?: FileSelectOptions) => Promise<string[]>;
     autoDetectSongFilesFromFseq: (fseqPath: string) => Promise<AutoDetectedSongFiles>;
     extractAudioTagMetadata: (audioPath: string) => Promise<AudioTagMetadata>;
+    /** Layout and duration warnings for a song's files; empty when nothing looks wrong. */
+    checkSongFiles: (req: SongCheckRequest) => Promise<SongCheckWarning[]>;
     /** Import many .fseq paths using the same autodetection as single-song add. */
     batchImportSequences: (fseqPaths: string[]) => Promise<BatchImportSummary>;
     /** Import every .fseq under a folder (recursive). */

@@ -303,6 +303,9 @@ export { inputAccepts, inputShapeOf } from './util/appInputs';
 
 export { isSequencePlayable } from './util/seqFilter';
 
+export { checkSong, checkSongChannels, checkSongDuration, fseqChannelExtent } from './util/songChecks';
+export type { FseqChannelExtent, FseqChannelHeader, SongCheckRequest, SongCheckWarning } from './util/songChecks';
+
 export { bakeCardSchedule } from './util/cardSchedule';
 export type {
     CardSchedule,

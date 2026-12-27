@@ -11,6 +11,8 @@ import type {
     BatchImportSummary,
     PlayerWebSocketMessage,
     AppSettingsCommand,
+    SongCheckRequest,
+    SongCheckWarning,
 } from '@ezplayer/ezplayer-core';
 
 import type { DataStorageAPI, UserLoginBody, UserRegisterBody } from '@ezplayer/player-ui-components';
@@ -248,6 +250,16 @@ export class LocalWebDataStorageAPI implements DataStorageAPI {
         });
         if (!response.ok) throw new Error(`Autodetect failed: ${response.statusText}`);
         return await response.json();
+    }
+
+    async checkSongFiles(req: SongCheckRequest): Promise<SongCheckWarning[]> {
+        const response = await fetch(`${this.apiUrl}ezp/sequences/check`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(req),
+        });
+        if (!response.ok) throw new Error(`Song check failed: ${response.statusText}`);
+        return ((await response.json()) as { warnings?: SongCheckWarning[] }).warnings ?? [];
     }
 
     async extractShowAudioMetadata(audioName: string) {

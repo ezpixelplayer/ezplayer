@@ -68,11 +68,8 @@ import {
     updateCloudWorkerSequences,
     uploadLayoutNow,
 } from './workers/cloudpollparent.js';
-import {
-    autoDetectSongFilesFromFseq,
-    extractAudioTagMetadata,
-    getAudioDurationSecs,
-} from './data/song-file-autodetect.js';
+import { autoDetectSongFilesFromFseq, extractAudioTagMetadata } from './data/song-file-autodetect.js';
+import { checkSongFiles, setSongCheckLayoutChannels } from './data/song-checks.js';
 import { batchImportSequences, batchImportSequencesFromFolder } from './data/batch-sequence-import.js';
 import {
     deriveAudioForRecord,
@@ -808,6 +805,10 @@ export async function putSequencesWithDurations(recs: SequenceRecord[]): Promise
                 );
             }
         }
+        // Logged only; a mismatch never blocks a save.
+        if (!ups.deleted && ups.files?.fseq) {
+            void checkSongFiles({ fseq: ups.files.fseq, audio: ups.files.audio }, { log: true });
+        }
         if (!ups?.work?.length && ups.files?.fseq) {
             // best-effort: a corrupt fseq shouldn't fail the whole upsert
             try {
@@ -1301,15 +1302,14 @@ export async function registerContentHandlers(mainWindow: BrowserWindow | null, 
 
     ipcMain.handle('ipcAutoDetectSongFilesFromFseq', async (_event, fseqPath: string) => {
         const mediaFolder = getSettingsCache()?.mediaFolder;
-        const detected = await autoDetectSongFilesFromFseq(fseqPath, { mediaFolder });
-        // For the song dialogs' duration-mismatch warning; bulk import skips this.
-        const audioDurationSecs = await getAudioDurationSecs(detected.audioFile);
-        return audioDurationSecs ? { ...detected, audioDurationSecs } : detected;
+        return autoDetectSongFilesFromFseq(fseqPath, { mediaFolder });
     });
     ipcMain.handle('ipcExtractAudioTagMetadata', async (_event, audioPath: string) => {
-        const meta = await extractAudioTagMetadata(audioPath);
-        const durationSecs = await getAudioDurationSecs(audioPath);
-        return durationSecs ? { ...meta, durationSecs } : meta;
+        return extractAudioTagMetadata(audioPath);
+    });
+    ipcMain.handle('ipcCheckSongFiles', async (_event, req: { id?: string; fseq?: string; audio?: string }) => {
+        const rec = req?.id ? curSequences.find((s) => s.id === req.id) : undefined;
+        return checkSongFiles({ fseq: req?.fseq ?? rec?.files?.fseq, audio: req?.audio ?? rec?.files?.audio });
     });
     ipcMain.handle('ipcBatchImportSequences', async (_event, fseqPaths: string[]) => {
         const mediaFolder = getSettingsCache()?.mediaFolder;
@@ -1530,6 +1530,7 @@ export async function registerContentHandlers(mainWindow: BrowserWindow | null, 
             }
             case 'pixelpool': {
                 updatePixelPool(msg.buffer, msg.manifest);
+                setSongCheckLayoutChannels(msg.manifest?.totalChannels);
                 break;
             }
             case 'pixelbuffer': {
