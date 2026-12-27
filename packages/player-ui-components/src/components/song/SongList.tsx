@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { startTransition, useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -83,6 +83,29 @@ type SongTableProps = {
     onRowDoubleClick?: (params: { row: SongListRow }) => void;
     getRowId?: (row: SongListRow) => string | number;
 };
+
+const formatDuration = (durationInSeconds: number) => {
+    const minutes = Math.floor(durationInSeconds / 60);
+    const seconds = durationInSeconds % 60;
+    const milliseconds = (seconds % 1).toFixed(3).slice(1); // Get 3 decimal places and remove the leading 0
+    return `${minutes}:${seconds < 10 ? '0' : ''}${Math.floor(seconds)}${milliseconds}`;
+};
+
+// Module scope: a component defined during render would remount every cell on each render.
+const RowWrapper = ({ children }: { children: React.ReactNode }) => (
+    <Box
+        sx={{
+            width: '100%',
+            height: '100%',
+            cursor: 'pointer',
+            userSelect: 'none',
+            display: 'flex',
+            alignItems: 'center',
+        }}
+    >
+        {children}
+    </Box>
+);
 
 function SongTable({ rows, columns, onRowDoubleClick, getRowId }: SongTableProps) {
     const theme = useTheme();
@@ -221,7 +244,6 @@ export function SongList({
     const dispatch = useDispatch<AppDispatch>();
     const [openAddDialog, setOpenAddDialog] = useState(false);
     const [openEditDialog, setOpenEditDialog] = useState(false);
-    const [rows, setRows] = useState<SongListRow[]>([]);
     const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [filterTags, setFilterTags] = useState<string[]>([]);
@@ -414,15 +436,12 @@ export function SongList({
         setSongIdToDelete(null);
     };
 
-    // Modify the useEffect that creates the rows data to combine local and server songs
-    useEffect(() => {
+    // Derived during render, so a filter change costs one render pass.
+    const rows = useMemo<SongListRow[]>(() => {
         // Create nonnull array of server and local songs
         const allSongs = (sequenceData || []).filter(isSequencePlayable);
 
-        if (!allSongs.length) {
-            setRows([]);
-            return;
-        }
+        if (!allSongs.length) return [];
 
         const songsRows = allSongs
             .map((song) => {
@@ -481,15 +500,8 @@ export function SongList({
             });
         }
 
-        setRows(filteredRows);
+        return filteredRows;
     }, [sequenceData, searchQuery, filterTags, tagInputValue]);
-
-    const formatDuration = (durationInSeconds: number) => {
-        const minutes = Math.floor(durationInSeconds / 60);
-        const seconds = durationInSeconds % 60;
-        const milliseconds = (seconds % 1).toFixed(3).slice(1); // Get 3 decimal places and remove the leading 0
-        return `${minutes}:${seconds < 10 ? '0' : ''}${Math.floor(seconds)}${milliseconds}`;
-    };
 
     const handleSongSetupClick = (row: SongListRow) => {
         setSelectedSongId(row?.id);
@@ -524,28 +536,14 @@ export function SongList({
     };
 
     const handleSearchChange = (value: string) => {
-        setSearchQuery(value); // Update search query state
+        // Low priority: the table re-render must not block the next keystroke.
+        startTransition(() => setSearchQuery(value));
     };
 
     // Add this type if not already present
     interface RowParams {
         row: SongListRow;
     }
-
-    const RowWrapper = ({ children }: { children: React.ReactNode }) => (
-        <Box
-            sx={{
-                width: '100%',
-                height: '100%',
-                cursor: 'pointer',
-                userSelect: 'none',
-                display: 'flex',
-                alignItems: 'center',
-            }}
-        >
-            {children}
-        </Box>
-    );
 
     /**
      * Returns the columns for the table based on the current path.
@@ -717,9 +715,8 @@ export function SongList({
                             size="small"
                             options={availableTags}
                             value={filterTags}
-                            inputValue={tagInputValue}
                             onInputChange={(_, newInputValue) => {
-                                setTagInputValue(newInputValue);
+                                startTransition(() => setTagInputValue(newInputValue));
                             }}
                             onChange={(_, newValue) => setFilterTags(newValue)}
                             renderInput={(params) => <TextField {...params} label="Filter by Tags" />}
