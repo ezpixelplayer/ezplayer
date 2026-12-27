@@ -1,7 +1,7 @@
 import { PageHeader } from '@ezplayer/shared-ui-components';
 import { Alert, Card, CardContent, Chip, CircularProgress, Grid, Typography } from '@mui/material';
 import { Box } from '../box/Box';
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../store/Store';
 import { SchedulePreviewSettings } from '../../types/SchedulePreviewTypes';
@@ -11,6 +11,7 @@ import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
 import { type ScheduledPlaylist, epochFromWallTime, getScheduleDay, startOfDayIn } from '@ezplayer/ezplayer-core';
 import { DEFAULT_SCHEDULE_PREVIEW_MAX_EVENTS } from '../../constants/schedulePreviewConstants';
 import GraphForSchedule from '../schedule-preview/GraphForSchedule';
+import { SchedulePreviewDialog } from '../schedule-preview/SchedulePreviewDialog';
 import { NowPlayingCard } from './NowPlayingCard';
 import { getControllerStats } from '../status/ControllerHelpers';
 
@@ -182,6 +183,8 @@ const StatusCards = ({
 };
 
 const TimelineView = () => {
+    const [previewOpen, setPreviewOpen] = useState(false);
+    const openPreview = React.useCallback(() => setPreviewOpen(true), []);
     // Get data from Redux store
     const sequences = useSelector((state: RootState) => state.sequences.sequenceData || []);
     const playlists = useSelector((state: RootState) => state.playlists.playlists || []);
@@ -304,6 +307,7 @@ const TimelineView = () => {
                         viewStartTime={startTime}
                         viewEndTime={viewEndTime}
                         showScheduledMarkers={false}
+                        onOpenPreview={openPreview}
                     />
                 ) : isLoading ? (
                     <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
@@ -315,6 +319,7 @@ const TimelineView = () => {
                     <Alert severity="info">No schedule events for today or tomorrow.</Alert>
                 )}
             </Box>
+            <SchedulePreviewDialog open={previewOpen} onClose={() => setPreviewOpen(false)} />
         </Box>
     );
 };

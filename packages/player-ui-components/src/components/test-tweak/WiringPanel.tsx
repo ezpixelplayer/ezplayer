@@ -24,6 +24,7 @@ import {
     nextOrderOnPort,
     portChains,
     splitChunkAt,
+    xlightsChunks,
     splitIntoStrings,
     validateChunks,
     type ChunkProblem,
@@ -92,15 +93,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
             return { ...d, models: nextModels };
         });
 
-    /** Chunks that restate the xLights wiring: one per string, on consecutive ports from the model's own. */
-    const fromXlights = (m: TweakModelInfo): ModelPortChunk[] =>
-        splitIntoStrings(m.stringNodeCounts).map((c, i) => ({
-            ...c,
-            controller: m.controller,
-            port: m.port > 0 ? m.port + i : 0,
-            order: 10,
-            ...(m.smartRemote ? { smartRemote: m.smartRemote } : {}),
-        }));
+    const fromXlights = xlightsChunks;
 
     const patch = (i: number, p: Partial<ModelPortChunk>) => {
         if (!model || !chunks) return;
@@ -206,8 +199,13 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                                             </Tooltip>
                                         </TableCell>
                                         <TableCell>
-                                            <Tooltip title="Unlit pixels before and after the chunk.">
-                                                <span>Nulls</span>
+                                            <Tooltip title="Black pixels before and after the chunk. The player sends them, so they work on any controller.">
+                                                <span>Black</span>
+                                            </Tooltip>
+                                        </TableCell>
+                                        <TableCell>
+                                            <Tooltip title="These pixels are not on the wire: nothing is sent for them, and the pixels after them close up.">
+                                                <span>Not sent</span>
                                             </Tooltip>
                                         </TableCell>
                                         <TableCell>
@@ -279,16 +277,24 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                                             </TableCell>
                                             <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                                 <Num
-                                                    label="Nulls before"
+                                                    label="Black pixels before"
                                                     value={c.nullBefore ?? 0}
                                                     onChange={(v) => patch(i, { nullBefore: v || undefined })}
                                                     width={48}
                                                 />{' '}
                                                 <Num
-                                                    label="Nulls after"
+                                                    label="Black pixels after"
                                                     value={c.nullAfter ?? 0}
                                                     onChange={(v) => patch(i, { nullAfter: v || undefined })}
                                                     width={48}
+                                                />
+                                            </TableCell>
+                                            <TableCell>
+                                                <Checkbox
+                                                    size="small"
+                                                    checked={!!c.drop}
+                                                    onChange={(e) => patch(i, { drop: e.target.checked || undefined })}
+                                                    inputProps={{ 'aria-label': 'Not sent' }}
                                                 />
                                             </TableCell>
                                             <TableCell>

@@ -19,7 +19,7 @@ import { playerWallDate } from '../../util/playerZone';
 import { formatTimeZoneShortName } from '../../util/systemTimeUtils';
 import { Card, CardContent, Typography, Chip, Stack, Tooltip, IconButton, useTheme, Theme } from '@mui/material';
 import { Box } from '../box/Box';
-import { ZoomIn, ZoomOut, FitScreen, Refresh } from '@mui/icons-material';
+import { ZoomIn, ZoomOut, FitScreen, Refresh, Preview as PreviewIcon } from '@mui/icons-material';
 import { alpha } from '@mui/material/styles';
 import {
     buildScheduleColorIndexByType,
@@ -43,6 +43,8 @@ interface TimelineByScheduleProps {
     maxScrollTime?: Date | number;
     /** When false, hides the grey scheduled-time comparison strips behind bars. Default true. */
     showScheduledMarkers?: boolean;
+    /** When set, the header shows a button that opens the full schedule preview. */
+    onOpenPreview?: () => void;
 }
 
 interface TimelineItem {
@@ -417,6 +419,7 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
     minScrollTime,
     maxScrollTime,
     showScheduledMarkers = true,
+    onOpenPreview,
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const timelineRef = useRef<Timeline | null>(null);
@@ -681,6 +684,18 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
                             )}
                         </Typography>
                         <Stack direction="row" spacing={0.5} alignItems="center">
+                            {onOpenPreview && (
+                                <Tooltip title="Open schedule preview" arrow>
+                                    <IconButton
+                                        onClick={onOpenPreview}
+                                        size="small"
+                                        color="primary"
+                                        aria-label="open schedule preview"
+                                    >
+                                        <PreviewIcon />
+                                    </IconButton>
+                                </Tooltip>
+                            )}
                             <Tooltip title="Zoom In" arrow>
                                 <IconButton onClick={handleZoomIn} size="small" color="primary">
                                     <ZoomIn />

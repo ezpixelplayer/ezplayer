@@ -23,10 +23,12 @@ import {
     type TestTweakDoc,
     type TestTweakSnapshot,
     type TestTweakStatus,
+    type SpareChannels,
     type TweakControllerInfo,
     type TweakModelInfo,
     type WiringModel,
     type WiringPlan,
+    type XlWireRun,
     type XlModelGroup,
 } from '@ezplayer/ezplayer-core';
 import { colorTemperatureScale, type OutputModelAdjust } from '@ezplayer/epp';
@@ -50,6 +52,45 @@ const EMPTY_PLAN: WiringPlan = { overridden: [], strings: [], problems: [] };
 
 function channelsPerNode(m: XlModelChannelInfo): number {
     return m.nodeCount > 0 ? Math.max(1, Math.round(m.channelCount / m.nodeCount)) : 3;
+}
+
+/**
+ * A model's location on the data line (wire), used fto size controller ports.
+ * A Custom model whose data grid skips node numbers keeps node N
+ * at start + (N-1) * channels per node, so a skipped number is a position the
+ * port still clocks out (as 0s): the wire is longer than the model's node
+ * count, and starts lower when a string's first number is one of the skipped.
+ * Every model has its own node count from its own start channel.
+ */
+export function wireExtentOf(m: XlModelChannelInfo): {
+    startChannel: number;
+    nodeCount: number;
+    channels: number;
+    /** Positions per physical string, the skipped ones included. */
+    stringNodeCounts: number[];
+    /** The wire has positions the model has no node for. */
+    skips: boolean;
+} {
+    const wire = m.stringWireNodeCounts;
+    const skips =
+        !!wire && wire.length === m.stringNodeCounts.length && wire.some((n, i) => n !== m.stringNodeCounts[i]);
+    if (!skips) {
+        return {
+            startChannel: m.startChannel,
+            nodeCount: m.nodeCount,
+            channels: m.channelCount,
+            stringNodeCounts: m.stringNodeCounts,
+            skips: false,
+        };
+    }
+    const nodeCount = wire.reduce((a, n) => a + n, 0);
+    return {
+        startChannel: Math.min(m.startChannel, ...m.stringStartChannels),
+        nodeCount,
+        channels: nodeCount * channelsPerNode(m),
+        stringNodeCounts: wire,
+        skips: true,
+    };
 }
 
 /** 'GRB' and the like from a plain three-color string type's channel offsets. */
@@ -95,22 +136,95 @@ export function wiringModelsFrom(models: XlModelChannelInfo[], controllers: XlCo
                 m.stringStartChannels.length > 1 && m.stringStartChannels.length === m.stringNodeCounts.length
                     ? m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount
                     : false;
-            let node = 0;
-            const spans = perString
-                ? m.stringNodeCounts.map((n, i) => {
-                      const s = { nodeStart: node, nodeCount: n, channel: m.stringStartChannels[i] };
-                      node += n;
-                      return s;
-                  })
-                : [{ nodeStart: 0, nodeCount: m.nodeCount, channel: m.startChannel }];
             return {
                 name: m.name,
                 controller: carrier?.name ?? m.controllerName ?? '',
                 nodeCount: m.nodeCount,
                 channelsPerNode: cpn,
-                spans,
+                spans: wireSpansOf(m, perString),
             };
         });
+}
+
+/** The channels a model's wire takes up, by string; the skipped positions of a holey Custom model included. */
+function wireSpansOf(
+    m: XlModelChannelInfo,
+    perString: boolean,
+): { nodeStart: number; nodeCount: number; channel: number }[] {
+    if (wireExtentOf(m).skips) {
+        let at = 0;
+        return m.stringWireNodeCounts
+            .map((n, i) => {
+                const s = { nodeStart: at, nodeCount: n, channel: m.stringStartChannels[i] };
+                at += n;
+                return s;
+            })
+            .filter((s) => s.nodeCount > 0);
+    }
+    if (!perString) return [{ nodeStart: 0, nodeCount: m.nodeCount, channel: m.startChannel }];
+    let node = 0;
+    return m.stringNodeCounts.map((n, i) => {
+        const s = { nodeStart: node, nodeCount: n, channel: m.stringStartChannels[i] };
+        node += n;
+        return s;
+    });
+}
+
+/**
+ * Channels of each controller that no model's wire uses: room for black
+ * pixels the player adds, and for strings moved in from another controller.
+ */
+export function spareChannelsFrom(models: XlModelChannelInfo[], controllers: XlControllerInfo[]): SpareChannels {
+    const used: [number, number][] = [];
+    for (const m of models) {
+        if (m.channelCount > 0) used.push([m.startChannel, m.startChannel + m.channelCount]);
+        if (!(m.nodeCount > 0 && m.channelCount > 0)) continue;
+        const cpn = channelsPerNode(m);
+        const perString =
+            m.stringStartChannels.length > 1 &&
+            m.stringStartChannels.length === m.stringNodeCounts.length &&
+            m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount;
+        for (const s of wireSpansOf(m, perString)) used.push([s.channel, s.channel + s.nodeCount * cpn]);
+    }
+    used.sort((a, b) => a[0] - b[0]);
+    const out: SpareChannels = {};
+    for (const c of controllers) {
+        const end = c.startChannel + c.maxChannels;
+        const free: { channel: number; count: number }[] = [];
+        let at = c.startChannel;
+        for (const [lo, hi] of used) {
+            if (hi <= at) continue;
+            if (lo >= end) break;
+            if (lo > at) free.push({ channel: at, count: lo - at });
+            at = Math.max(at, hi);
+        }
+        if (at < end) free.push({ channel: at, count: end - at });
+        if (free.length) out[c.name] = free;
+    }
+    return out;
+}
+
+/** A holey Custom model's strings as runs of nodes with the skipped positions around them. */
+export function xlWireOf(m: XlModelChannelInfo): XlWireRun[][] | undefined {
+    const runs = m.stringWireRuns;
+    if (!runs || !wireExtentOf(m).skips) return undefined;
+    return runs.map((string, i) => {
+        const out: XlWireRun[] = [];
+        let at = 0;
+        string.forEach((r, j) => {
+            const gap = r.offset - at;
+            // The gap before the first run leads it; every later gap trails the run before.
+            if (gap > 0 && j === 0) out.push({ nodeCount: r.nodeCount, nullBefore: gap });
+            else {
+                if (gap > 0) out[out.length - 1].nullAfter = gap;
+                out.push({ nodeCount: r.nodeCount });
+            }
+            at = r.offset + r.nodeCount;
+        });
+        const tail = (m.stringWireNodeCounts[i] ?? at) - at;
+        if (tail > 0 && out.length) out[out.length - 1].nullAfter = tail;
+        return out;
+    });
 }
 
 /**
@@ -138,13 +252,15 @@ export function rewriteIntentsForPlan(
         if (!m) continue;
         const cpn = channelsPerNode(m);
         const base = baseIntentOf(m);
+        // Black pixels are the player's: to the controller the piece is one plain string, as long as all of it.
+        const positions = (s.nullBefore ?? 0) + s.nodeCount + (s.nullAfter ?? 0);
         const intent: ControllerModelIntent = {
             ...base,
             controllerPort: s.port,
             protocol: base.protocol || 'ws2811',
             startChannel: s.channel,
-            nodeCount: s.nodeCount,
-            channels: s.nodeCount * cpn,
+            nodeCount: positions,
+            channels: positions * cpn,
             channelsPerPixel: cpn,
         };
         // The chunk is one string on one port: the model's own spread and cascade no longer apply.
@@ -158,9 +274,6 @@ export function rewriteIntentsForPlan(
         delete intent.reverse;
         delete intent.smartRemote;
         if (s.smartRemote > 0) intent.smartRemote = s.smartRemote;
-        if (s.nullBefore) intent.nullPixels = s.nullBefore;
-        if (s.nullAfter) intent.endNullPixels = s.nullAfter;
-        if (s.reverse) intent.reverse = true;
         const arr = byController.get(s.controller) ?? [];
         arr.push(intent);
         byController.set(s.controller, arr);
@@ -236,7 +349,11 @@ export class TestTweakService {
     private replan(): boolean {
         const before = JSON.stringify([this.plan.overridden, this.plan.strings]);
         this.plan = this.models.length
-            ? planChunkWiring(this.doc, wiringModelsFrom(this.models, this.controllers))
+            ? planChunkWiring(
+                  this.doc,
+                  wiringModelsFrom(this.models, this.controllers),
+                  spareChannelsFrom(this.models, this.controllers),
+              )
             : EMPTY_PLAN;
         return before !== JSON.stringify([this.plan.overridden, this.plan.strings]);
     }
@@ -308,6 +425,8 @@ export class TestTweakService {
                     controller: m.controllerName ?? '',
                     port: m.controllerPort ?? 0,
                 };
+                const xlWire = xlWireOf(m);
+                if (xlWire) info.xlWire = xlWire;
                 const subs = this.pipeline?.subModelCount(m.name);
                 if (subs) info.subModels = subs;
                 if (cc?.smartRemote) info.smartRemote = cc.smartRemote;

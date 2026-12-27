@@ -187,7 +187,8 @@ export function layoutSpecsFromXlights(
                 spec.buffer = bufferFromCoords(c.logicalBufferWidth, c.logicalBufferHeight, c.nodes);
             }
             if (m.stringNodeCounts.length > 1 && m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount) {
-                spec.strands = [...m.stringNodeCounts];
+                // A string can be left with no nodes (a custom model that skips them all): it is no strand.
+                spec.strands = m.stringNodeCounts.filter((n) => n > 0);
             }
             const subs = subModels?.get(m.name);
             if (subs?.length) spec.subModels = subModelSpecs(subs, m.nodeCount);
