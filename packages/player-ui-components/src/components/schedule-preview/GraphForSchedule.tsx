@@ -14,6 +14,8 @@ interface ScatterChartByScheduleProps {
     viewEndTime?: number;
     /** When false, hides grey scheduled-time comparison strips. Default true. */
     showScheduledMarkers?: boolean;
+    /** When set, the timeline header offers a button to open the full schedule preview. */
+    onOpenPreview?: () => void;
 }
 
 const GraphForSchedule: React.FC<ScatterChartByScheduleProps> = ({
@@ -25,6 +27,7 @@ const GraphForSchedule: React.FC<ScatterChartByScheduleProps> = ({
     viewStartTime,
     viewEndTime,
     showScheduledMarkers = true,
+    onOpenPreview,
 }) => {
     // Combine logs from both background and main schedules for the timeline.
     // Memoized so a parent re-render does not hand the timeline a new array
@@ -47,6 +50,7 @@ const GraphForSchedule: React.FC<ScatterChartByScheduleProps> = ({
             minScrollTime={selectedStartTime}
             maxScrollTime={selectedEndTime}
             showScheduledMarkers={showScheduledMarkers}
+            onOpenPreview={onOpenPreview}
         />
     );
 };

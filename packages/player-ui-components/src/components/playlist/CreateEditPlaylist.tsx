@@ -34,7 +34,7 @@ import {
     Typography,
 } from '@mui/material';
 import { Box } from '../box/Box';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useParams } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
@@ -66,7 +66,6 @@ interface AvailableSongsContainerProps {
     onAvailableSortTypeChange: (type: 'title' | 'artist') => void;
     selectedFilterTags: string[];
     onSelectedFilterTagsChange: (tags: string[]) => void;
-    tagInputValue: string;
     onTagInputValueChange: (value: string) => void;
     usedSongIds: Set<string>;
     onAddSong: (id: string) => void;
@@ -94,7 +93,6 @@ const AvailableSongsContainer = ({
     onAvailableSortTypeChange,
     selectedFilterTags,
     onSelectedFilterTagsChange,
-    tagInputValue,
     onTagInputValueChange,
     usedSongIds,
     onAddSong,
@@ -126,8 +124,12 @@ const AvailableSongsContainer = ({
                             <TextField
                                 size="small"
                                 placeholder="Search songs..."
-                                value={searchQuery}
-                                onChange={(e) => onSearchQueryChange(e.target.value)}
+                                defaultValue={searchQuery}
+                                onChange={(e) => {
+                                    // Low priority: the editor re-render must not block the next keystroke.
+                                    const value = e.target.value;
+                                    startTransition(() => onSearchQueryChange(value));
+                                }}
                                 fullWidth
                                 InputProps={{
                                     startAdornment: (
@@ -144,9 +146,8 @@ const AvailableSongsContainer = ({
                                 size="small"
                                 options={availableSongTags}
                                 value={selectedFilterTags}
-                                inputValue={tagInputValue}
                                 onInputChange={(_, newInputValue) => {
-                                    onTagInputValueChange(newInputValue);
+                                    startTransition(() => onTagInputValueChange(newInputValue));
                                 }}
                                 onChange={(_, newValue) => {
                                     onSelectedFilterTagsChange(newValue);
@@ -1123,7 +1124,6 @@ export function CreateEditPlaylist({ title: _title, statusArea }: EditPlayListPr
                                         onAvailableSortTypeChange={setAvailableSortType}
                                         selectedFilterTags={selectedFilterTags}
                                         onSelectedFilterTagsChange={setSelectedFilterTags}
-                                        tagInputValue={tagInputValue}
                                         onTagInputValueChange={setTagInputValue}
                                         usedSongIds={usedSongIds}
                                         onAddSong={handleAddSong}
