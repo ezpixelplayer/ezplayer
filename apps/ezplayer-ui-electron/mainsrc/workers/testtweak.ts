@@ -55,12 +55,12 @@ function channelsPerNode(m: XlModelChannelInfo): number {
 }
 
 /**
- * A model as it lies on the wire, which is what a controller port is sized
- * and started from.  A Custom model whose grid skips node numbers keeps node N
+ * A model's location on the data line (wire), used fto size controller ports.
+ * A Custom model whose data grid skips node numbers keeps node N
  * at start + (N-1) * channels per node, so a skipped number is a position the
- * port still clocks out (dark): the wire is longer than the model's node
+ * port still clocks out (as 0s): the wire is longer than the model's node
  * count, and starts lower when a string's first number is one of the skipped.
- * Every other model is its own node count from its own start channel.
+ * Every model has its own node count from its own start channel.
  */
 export function wireExtentOf(m: XlModelChannelInfo): {
     startChannel: number;

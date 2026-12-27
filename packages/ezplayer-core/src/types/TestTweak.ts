@@ -152,15 +152,15 @@ export interface ModelPortChunk {
     /** Smart remote / receiver on the port, 0 for none. */
     smartRemote?: number;
     /**
-     * Black pixels before / after the chunk on the wire.  The player sends
-     * them: the controller is only told a longer string.
+     * Zeroed pixels before / after the chunk on the wire.  The player sends
+     * them and the controller is told to expect a longer string.
      */
     nullBefore?: number;
     nullAfter?: number;
     reverse?: boolean;
     /**
-     * These nodes are not on the wire: nothing is sent for them, and the
-     * chunk needs no port.  The pixels after them close up.
+     * These nodes are not on the data wire: nothing is sent for them, and the
+     * chunk needs no port.
      */
     drop?: boolean;
 }
@@ -800,7 +800,7 @@ export function mergeChunkWithNext(chunks: ModelPortChunk[], index: number): Mod
 }
 
 /**
- * Chunks that restate a model's xLights wiring: one per string, on consecutive
+ * Chunks that recreate a model's xLights wiring: one per string, on consecutive
  * ports from the model's own.  A Custom model that skips node numbers gets a
  * chunk per run of nodes, with the skipped positions as black pixels, so the
  * wire comes out as xLights has it; joining the chunks closes the gaps.
@@ -1035,7 +1035,7 @@ export interface WiringModel {
     nodeCount: number;
     channelsPerNode: number;
     /**
-     * The channels the model's wire takes up: runs of `nodeCount` positions
+     * The channels the model's node range takes up: runs of `nodeCount` positions
      * from an absolute 1-based channel.  For a Custom model that skips node
      * numbers these count the skipped positions too.
      */
@@ -1053,11 +1053,11 @@ export interface WiredString {
     port: number;
     smartRemote: number;
     nodeStart: number;
-    /** Zero when the piece is black pixels only. */
+    /** Zero when the piece is zeroed pixels only. */
     nodeCount: number;
-    /** Absolute 1-based channel of the piece's first position, black pixels included. */
+    /** Absolute 1-based channel of the piece's first position, zeroed pixels included. */
     channel: number;
-    /** Black positions before / after the nodes: sent by the player, on channels of their own. */
+    /** Zeroed positions before / after the nodes: sent by the player, on channels of their own. */
     nullBefore?: number;
     nullAfter?: number;
     /** The nodes go out last to first.  Done by the player. */
@@ -1081,7 +1081,7 @@ export interface WiringPlan {
  * order.  So on each port, ascending start channel is ascending `order`,
  * which is the order controllers chain strings in.
  *
- * Black pixels are positions like any other: the player sends them, so they
+ * Zeroed/nulled pixels are positions like any other: the player sends them, so they
  * take channels from the pool.  Dropped nodes take none.  `spare`, the
  * channels of each controller that nothing uses, joins the pool.  A chunk
  * that lands on a controller with no room left is reported and its model

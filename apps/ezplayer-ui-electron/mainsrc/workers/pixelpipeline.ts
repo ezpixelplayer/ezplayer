@@ -109,8 +109,8 @@ export interface ComposeArgs {
 }
 
 /**
- * A piece of a rewired model's wire, sent to a controller at channels other
- * than the model's own: black positions, a run of nodes, black positions.
+ * A piece of a rewired model's wiring map, sent to a controller at channels other
+ * than the model's own: null / black positions, a run of nodes, null / black positions.
  */
 export interface WiredRun {
     model: string;

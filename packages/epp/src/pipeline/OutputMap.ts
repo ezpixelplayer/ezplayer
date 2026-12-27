@@ -54,8 +54,7 @@ export interface OutputSpec {
     /** Models the channel-range derivation leaves out, because they are wired somewhere else. */
     skipModels?: string[];
     /**
-     * Wire byte ranges the channel-range derivation's raw pass-through stays
-     * out of: what a placed segment does not write there goes out black.
+     * Wire byte ranges that goes out as 0s (not covered by model data).
      */
     clear?: { dstOffset: number; count: number }[];
     /**
