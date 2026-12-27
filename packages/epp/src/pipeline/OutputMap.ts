@@ -54,6 +54,10 @@ export interface OutputSpec {
     /** Models the channel-range derivation leaves out, because they are wired somewhere else. */
     skipModels?: string[];
     /**
+     * Wire byte ranges that goes out as 0s (not covered by model data).
+     */
+    clear?: { dstOffset: number; count: number }[];
+    /**
      * Output settings by model name that take the place of the model's own (its dimming curve
      * and string type color order), under either policy: the tweak layer.
      */
@@ -276,7 +280,7 @@ function emitNodeSeg(b: OutBuilder, layout: DisplayLayout, s: NodeSeg, policy: O
 }
 
 /** Derive segments for a controller that carries a channel range of the layout. */
-function segmentsFromRange(b: OutBuilder, layout: DisplayLayout, S: number, E: number, policy: OutputPolicy, adjust?: Record<string, OutputModelAdjust>, skip?: Set<string>) {
+function segmentsFromRange(b: OutBuilder, layout: DisplayLayout, S: number, E: number, policy: OutputPolicy, adjust?: Record<string, OutputModelAdjust>, skip?: Set<string>, clear?: { dstOffset: number; count: number }[]) {
     for (const lm of layout.models) {
         if (lm.nodeStart < 0 || skip?.has(lm.name)) continue;
         const cpn = lm.codec.channelsPerNode;
@@ -308,11 +312,26 @@ function segmentsFromRange(b: OutBuilder, layout: DisplayLayout, S: number, E: n
             );
         }
     }
+    const holes = (clear ?? [])
+        .filter((c) => c.count > 0)
+        .map((c) => [S + c.dstOffset, S + c.dstOffset + c.count])
+        .sort((x, y) => x[0] - y[0]);
     for (const span of layout.rawSpans) {
         const lo = Math.max(span.channelStart, S);
         const hi = Math.min(span.channelStart + span.count, E);
         if (hi <= lo) continue;
-        b.push([OUT_RAW, layout.rawOffset + span.rawOffset + (lo - span.channelStart), lo - S, hi - lo, 1, 0, 0, 0, 0, -1, -1, 0, 0, 1, 1, 0, -1, -1, -1]);
+        // Emit the span around the cleared ranges.
+        let at = lo;
+        const emit = (to: number) => {
+            if (to > at) b.push([OUT_RAW, layout.rawOffset + span.rawOffset + (at - span.channelStart), at - S, to - at, 1, 0, 0, 0, 0, -1, -1, 0, 0, 1, 1, 0, -1, -1, -1]);
+        };
+        for (const [h0, h1] of holes) {
+            if (h1 <= at) continue;
+            if (h0 >= hi) break;
+            emit(Math.min(h0, hi));
+            at = Math.max(at, Math.min(h1, hi));
+        }
+        emit(hi);
     }
 }
 
@@ -326,7 +345,7 @@ export function compileOutputMap(layout: DisplayLayout, specs: OutputSpec[]): Ou
         if (!spec.segments) {
             const skip = new Set<string>(spec.skipModels ?? []);
             for (const seg of spec.place ?? []) skip.add(seg.model);
-            segmentsFromRange(b, layout, spec.channelStart, spec.channelStart + spec.channelCount, policy, spec.adjust, skip.size ? skip : undefined);
+            segmentsFromRange(b, layout, spec.channelStart, spec.channelStart + spec.channelCount, policy, spec.adjust, skip.size ? skip : undefined, spec.clear);
         }
         if (explicit) {
             for (const seg of explicit) {
