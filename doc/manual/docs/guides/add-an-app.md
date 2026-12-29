@@ -1,15 +1,15 @@
 ---
 sidebar_position: 1
-title: Add an app to your show
+title: Add a game to your show
 ---
 
 # Add an app to your show
 
-**What you'll do:** put a game or interactive app on your show, turn it on, and try it from your phone.
+**What you'll do:** put a game or other interactive app on your show, turn it on, and try it from your phone.
 
 **Time:** about five minutes.
 
-Apps are small programs that run next to the player. Visitors open them on their phones and play, and
+Apps are programs that work with the player.  Some apps allow visitors to open them on their phones and play, and
 the result shows up on your lights. Tic-tac-toe on a matrix, a tree your guests decorate, a tug-of-war
 between two teams of phones: these are all apps.
 
@@ -19,10 +19,11 @@ Apps need EZPlayer 0.7 or later.
 
 ## Before you start
 
-- EZPlayer is running and your show is loaded.
-- You know which model (a tree, a matrix, an arch) you want the app to light up. Most apps ask for it in
-  their own settings.
-- Your phone is on the same Wi-Fi as the player. That is all you need for testing. To let people play
+- EZPlayer should already be running your show.
+- You should know which model (for games, usually a tree or a matrix) you want the app to light up.
+  Most apps will ask for this in their settings.
+- If you want to try the app on your phone, either your phone should be on the same Wi-Fi as EZPlayer,
+  or EZPlayer should be registered to the cloud, with a viewer page set up.  To play
   from outside your network, see [Let visitors use an app over the internet](./apps-from-the-cloud.md).
 
 ## Step 1: Open the Apps screen
@@ -37,7 +38,7 @@ tells you to click **Add instance**.
 
 ![The Apps window](/img/apps-list.png)
 
-Each line is one app you have added. Apps are described in more detail [below](#words-you-will-see).
+Each line is one app you have added. Apps are described in more detail [below](#apps-vs-instances).
 
 ## Step 2: Pick an app
 
@@ -60,13 +61,13 @@ player, so only install apps you trust.
 
 ## Step 3: Give it a name
 
-Type a **Name** for this copy of the app. Visitors see this name, and the name also decides the web
-address. Under the box you'll see the address it makes. For example, "Front Tree Tic-tac-toe" becomes
+Type a **Name** for this copy of the app. Visitors see this name, and the name also forms part of the web
+address.  Under the box you'll see the app's address, for example "Front Tree Tic-tac-toe" becomes
 `/apps/front-tree-tic-tac-toe/`.
 
 ![Naming the app](/img/apps-add-name.png)
 
-The **Add** button stays greyed out until the name makes a valid address that isn't already used.
+The **Add** button stays greyed out until the name forms a valid address that isn't already used.
 
 Click **Add**.
 
@@ -82,7 +83,7 @@ After you click **Add**, the settings for your new app open. The most useful one
 
 ![Settings for one app](/img/apps-instance-settings.png)
 
-Most apps also have their own settings page, such as which model to paint on. Click the **sliders** icon
+Most apps also have their own settings page.  Click the **sliders** icon
 on the app's line to open it.
 
 ## Step 5: Turn it on
@@ -114,14 +115,15 @@ schedule takes over again later.
 
 ![An app on a phone](/img/apps-visitor-page.png)
 
-Play a round. If the app paints on your lights, you should see it on your display.
+Play a round. If the app controls your lights, you should see it on your display (or Show View).
 
-You're done. Your app is live for anyone on your network.
+Your app is now live for anyone on your local network, but to make it available on the internet see
+[Let visitors use an app over the internet](./apps-from-the-cloud.md).
 
-## Words you will see
+## Apps vs instances
 
 **App** is the program you installed. **Instance** is one copy of it with its own name and settings. You
-can have several copies of one app. For example, one tic-tac-toe on each of two matrices.
+can have several instances of one app, for example one tic-tac-toe on each of two matrices.
 
 ### Who can reach an app
 
@@ -131,7 +133,7 @@ There are three choices:
 | --- | --- |
 | **Public** | Listed on your show page, and anyone can open it over the internet. |
 | **Unlisted** | Works over the internet, but only for people with the link. Not listed on your show page. |
-| **Local only** | Only people on your Wi-Fi can use it. Good when you stand next to the display and hand people a phone. |
+| **Local only** | Only other apps or people on your Wi-Fi can use it. Good when you stand next to the display and hand people a phone. |
 
 ## Common questions
 

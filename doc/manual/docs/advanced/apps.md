@@ -9,9 +9,19 @@ title: Apps
 Requires EZPlayer 0.7 or later.
 :::
 
-Apps are small programs that run next to the player and give your visitors something to do. They can
-play a game on a matrix from their phones, send a message to a cube of panels, or light up a prop with
-an effect. You control all of them from the **Apps** tile in [Settings](../settings/overview.md).
+Apps are programs that run with the player to give it new capabilities.  Apps might:
+- Give your visitors something to do, like play a game on a matrix from their phones
+- Create effects for your show, such as maintaining a message and animation on a sign board
+- Gather inputs to send to other apps, triggering events
+- Allow automation of the show, or integration with other systems
+
+While you can run programs that integrate with EZPlayer without using the "apps" feature, apps have several advantages:
+- The player makes sure the app is running at the right time
+- The player and cloud infrastructure make it easy to serve the app to your viewers
+- Apps offer convenient installation and reuse
+- The app's environment makes it trivial to find the player and call its APIs
+
+You control all of them from the **Apps** tile in [Settings](../settings/overview.md).
 
 ![The Apps window](/img/apps-list.png)
 
