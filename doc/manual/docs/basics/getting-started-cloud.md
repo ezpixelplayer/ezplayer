@@ -96,7 +96,7 @@ with visitors. See [Remote Control Link](../cloud/status-control-ui.md#remote-co
 
 ## 7. Next steps
 
-- **Add a game or interactive app for your visitors:** [Add a game or other app to your show](../guides/add-an-app.md)
+- **Add activities for your visitors:** [Add a game or other app to your show](../guides/add-an-app.md)
 - **Let people play from outside your Wi-Fi:** [Let visitors use an app over the internet](../guides/apps-from-the-cloud.md)
 - **Give visitors a show page with what's playing and a request line:** [Setting Up a Viewer Page](../cloud/viewer-page.md)
 - **Get more songs:** [Getting Sequences](../cloud/getting-sequences.md)
