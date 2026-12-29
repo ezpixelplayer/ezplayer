@@ -22,9 +22,14 @@ If you build your show in xLights and keep a show folder on the player computer,
 ## 1. Connect the player to your account
 
 1. Start EZPlayer. On first launch, choose **Connect to EZRGB Cloud**.
+
+   ![Cloud Registration Choice Screen](/img/FirstRunWithCloud.png)
+
 2. Pick the **show folder**.
 3. A registration screen appears with a web address and a QR code. Open the address (or scan the code
    with your phone) and sign in to EZRGB to claim the player.
+
+   ![Cloud Registration Screen](/img/FirstRunCloudReg.png)
 
 Once EZRGB confirms, EZPlayer downloads your layout and opens the main screen. The player now also
 appears under **EZPlayer** in your EZRGB account.
@@ -54,6 +59,8 @@ the song yet, put the file in your media folder and scan again.
 
 Click **Jukebox** in the left menu. Pick a song and click **Play**, or **Queue** to line up several.
 
+![Play on jukebox](/img/jukebox.png)
+
 Want to see it before it reaches the real lights? **Show View** draws the show on screen while it plays.
 
 ## 4. Make a playlist
@@ -61,9 +68,14 @@ Want to see it before it reaches the real lights? **Show View** draws the show o
 Schedules play playlists, not single songs, so you need at least one.
 
 1. Click **Playlists**, then **Create Playlist**.
+
+   ![Playlists](/img/playlists.png)
+
 2. Give it a name.
 3. Drag songs from the list on the left into the playlist on the right.
 4. Save.
+
+![Create playlist](/img/create-playlist.png)
 
 You can also do this from the website with **Manage Player** while your player is online. More about
 sorting and tags is in [Playlists](./playlists.md).
@@ -71,6 +83,9 @@ sorting and tags is in [Playlists](./playlists.md).
 ## 5. Schedule the show
 
 1. Click **Schedule**.
+
+   ![Schedule](/img/schedule-calendar.png)
+
 2. Click the day you want.
 3. Choose a playlist and the start and end times. Add a date range, looping or shuffle if you want them.
 4. Save.
