@@ -1,3 +1,4 @@
+import { type PlayerClock, usePlayerClock } from '../../hooks/usePlayerTimeZone';
 import {
     Button,
     Card,
@@ -74,9 +75,9 @@ interface CloudPageProps {
     allowRegistration?: boolean;
 }
 
-const formatTimestamp = (ms?: number) => {
+const formatTimestamp = (clock: PlayerClock, ms?: number) => {
     if (!ms) return '(never)';
-    return new Date(ms).toLocaleString();
+    return clock.dateTime(ms);
 };
 
 const fieldRowSx = {
@@ -149,7 +150,7 @@ function describeSequence(seq: CloudSequenceProgress): string {
 /** Defensive timestamp formatter — file_time can arrive as a string (cloud serializes
  *  bigints as strings) or a number, and we want a clean blank when it's missing or
  *  unparseable instead of "Invalid Date". */
-function fmtFileTime(v?: number | string | null): string {
+function fmtFileTime(clock: PlayerClock, v?: number | string | null): string {
     if (v == null || v === '') return '';
     let n = typeof v === 'number' ? v : Number(v);
     if (!Number.isFinite(n)) {
@@ -158,9 +159,8 @@ function fmtFileTime(v?: number | string | null): string {
         n = t;
     }
     if (n === 0) return '';
-    const d = new Date(n);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleString();
+    if (Number.isNaN(new Date(n).getTime())) return '';
+    return clock.dateTime(n);
 }
 
 async function copyToClipboard(text: string): Promise<void> {
@@ -181,6 +181,7 @@ const SequenceRow = React.memo(function SequenceRow({
     showFolder?: string;
 }) {
     const [open, setOpen] = useState(false);
+    const clock = usePlayerClock();
     const status = rollUpStatus(seq, files);
     const totalBytes = files.reduce((s, f) => s + (f.totalBytes ?? 0), 0);
     const doneBytes = files.reduce((s, f) => s + (f.bytes ?? 0), 0);
@@ -197,7 +198,7 @@ const SequenceRow = React.memo(function SequenceRow({
                 </TableCell>
                 <TableCell sx={{ wordBreak: 'break-word' }}>{describeSequence(seq)}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>
-                    {fmtFileTime(newestFileTime) || 'Never'}
+                    {fmtFileTime(clock, newestFileTime) || 'Never'}
                 </TableCell>
                 <TableCell>
                     <Chip label={STATUS_LABEL[status] ?? status} color={STATUS_COLOR[status]} size="small" />
@@ -233,7 +234,7 @@ const SequenceRow = React.memo(function SequenceRow({
                                             <TableRow key={f.file_id}>
                                                 <TableCell>{f.kind}</TableCell>
                                                 <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}>
-                                                    {fmtFileTime(f.file_time) || 'Never'}
+                                                    {fmtFileTime(clock, f.file_time) || 'Never'}
                                                 </TableCell>
                                                 <TableCell>
                                                     <Chip
@@ -312,6 +313,7 @@ const MusicRightsCard: React.FC<{
     mediaFolder?: string;
     onScan: () => void;
 }> = ({ sequences, scan, mediaFolder, onScan }) => {
+    const clock = usePlayerClock();
     const blocked = useMemo(
         () =>
             Object.values(sequences)
@@ -328,7 +330,7 @@ const MusicRightsCard: React.FC<{
     } else if (scan?.status === 'submitting') {
         scanLine = 'Sending proof to the cloud…';
     } else if (scan?.status === 'done') {
-        scanLine = `Last scan ${scan.lastRunAt ? new Date(scan.lastRunAt).toLocaleTimeString() : ''}: ${scan.added ?? 0} new identifier${scan.added === 1 ? '' : 's'} accepted, ${scan.unmet ?? 0} sequence${scan.unmet === 1 ? '' : 's'} still waiting.`;
+        scanLine = `Last scan ${scan.lastRunAt ? clock.time(scan.lastRunAt) : ''}: ${scan.added ?? 0} new identifier${scan.added === 1 ? '' : 's'} accepted, ${scan.unmet ?? 0} sequence${scan.unmet === 1 ? '' : 's'} still waiting.`;
     } else if (scan?.status === 'error') {
         scanLine = `Scan failed: ${scan.error ?? 'unknown error'}`;
     }
@@ -457,6 +459,7 @@ const CloudSequenceTable = React.memo(function CloudSequenceTable({
 });
 
 export const CloudPage: React.FC<CloudPageProps> = ({ title, statusArea, allowRegistration = true }) => {
+    const clock = usePlayerClock();
     const cloudConfig = useSelector((s: RootState) => s.cloudConfig);
     const cloudStatus = useSelector((s: RootState) => s.cloudStatus);
     const cStatus = useSelector((s: RootState) => s.runtime.combined.content);
@@ -663,13 +666,13 @@ export const CloudPage: React.FC<CloudPageProps> = ({ title, statusArea, allowRe
         } else if (cStatus?.lastManifestAt) {
             activityLine = (
                 <Typography variant="body2" color="text.secondary">
-                    Up to date as of {new Date(cStatus.lastManifestAt).toLocaleTimeString()}.
+                    Up to date as of {clock.time(cStatus.lastManifestAt)}.
                 </Typography>
             );
         } else if (cloudStatus.lastCheckedAt) {
             activityLine = (
                 <Typography variant="body2" color="text.secondary">
-                    Last cloud contact: {new Date(cloudStatus.lastCheckedAt).toLocaleTimeString()}.
+                    Last cloud contact: {clock.time(cloudStatus.lastCheckedAt)}.
                 </Typography>
             );
         }
@@ -878,7 +881,7 @@ export const CloudPage: React.FC<CloudPageProps> = ({ title, statusArea, allowRe
                     <Field label="Cloud Reachable" value={reachableLabel} />
                     <Field label="Player Registered" value={cloudStatus.playerIdIsRegistered ? 'yes' : 'no'} />
                     <Field label="Cloud Version" value={cloudStatus.cloudVersion ?? '(unknown)'} />
-                    <Field label="Last Checked" value={formatTimestamp(cloudStatus.lastCheckedAt)} />
+                    <Field label="Last Checked" value={formatTimestamp(clock, cloudStatus.lastCheckedAt)} />
                     <Field label="Last Error" value={cloudStatus.lastError ?? '(none)'} />
                     {isRegistered && (
                         <Field
@@ -1039,8 +1042,8 @@ export const CloudPage: React.FC<CloudPageProps> = ({ title, statusArea, allowRe
                     </Box>
                     <Field label="Status" value={layout?.status ?? 'idle'} />
                     <Field label="Direction" value={layout?.direction ?? '(none)'} />
-                    <Field label="Last Downloaded" value={formatTimestamp(layout?.lastFetchedAt)} />
-                    <Field label="Last Uploaded" value={formatTimestamp(layout?.lastUploadedAt)} />
+                    <Field label="Last Downloaded" value={formatTimestamp(clock, layout?.lastFetchedAt)} />
+                    <Field label="Last Uploaded" value={formatTimestamp(clock, layout?.lastUploadedAt)} />
                     <Field label="Last Error" value={layout?.error ?? '(none)'} />
                     {(layoutFetching || layoutUploading) && layout?.totalBytes ? (
                         <Box sx={{ mt: 1 }}>
@@ -1064,7 +1067,7 @@ export const CloudPage: React.FC<CloudPageProps> = ({ title, statusArea, allowRe
                         </Typography>
                         {cStatus?.halted && <Chip label="halted" color="error" size="small" />}
                     </Box>
-                    <Field label="Last Manifest" value={formatTimestamp(cStatus?.lastManifestAt)} />
+                    <Field label="Last Manifest" value={formatTimestamp(clock, cStatus?.lastManifestAt)} />
                     <Field label="Last Error" value={cStatus?.lastError ?? '(none)'} />
                     <CloudSequenceTable sequences={seqMap} files={fileMap} showFolder={showFolder} />
                 </Card>

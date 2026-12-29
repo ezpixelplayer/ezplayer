@@ -1,6 +1,7 @@
 import type { PlaylistRecord, ScheduledPlaylist, SequenceRecord } from '@ezplayer/ezplayer-core';
 import { PlayerRunState, type PlaybackLogDetail } from '@ezplayer/ezplayer-core';
 import { format } from 'date-fns';
+import { combineDateAndTime, playerWallDate } from './playerZone';
 import {
     PlaylistGroup,
     SchedulePreviewData,
@@ -12,22 +13,25 @@ import {
 const SAFETY_EVENT_LIMIT = 100000; // Maximum events > 60 days * 24 hours * 60 events/hour
 
 /**
- * Generates schedule preview data using PlayerRunState simulation
+ * Generates schedule preview data using PlayerRunState simulation.
+ * The settings' dates are wall dates, and the schedule is run on the player's clock:
+ * `timeZone` is the player's zone when it is not the browser's.
  */
 export function generateSchedulePreview(
     sequences: SequenceRecord[],
     playlists: PlaylistRecord[],
     schedules: ScheduledPlaylist[],
     settings: SchedulePreviewSettings,
+    timeZone?: string,
 ): SchedulePreviewData {
     const errors: string[] = [];
 
     // Convert date/time settings to timestamps
-    const startTime = combineDateAndTime(settings.startDate, settings.startTime);
-    const endTime = combineDateAndTime(settings.endDate, settings.endTime);
+    const startTime = combineDateAndTime(settings.startDate, settings.startTime, timeZone);
+    const endTime = combineDateAndTime(settings.endDate, settings.endTime, timeZone);
 
     // Create PlayerRunState for simulation
-    const playerState = new PlayerRunState(startTime);
+    const playerState = new PlayerRunState(startTime, timeZone);
 
     // Load all data with error checking
     playerState.setUpSequences(sequences, playlists, schedules, errors);
@@ -66,24 +70,7 @@ export function generateSchedulePreview(
     };
 }
 
-/**
- * Combines a date and time string into a timestamp
- * Supports extended time format (e.g., 25:00, 26:30)
- */
-export function combineDateAndTime(date: Date, timeString: string): number {
-    const [hours, minutes] = timeString.split(':').map(Number);
-
-    // Handle extended time format (e.g., 25:00, 26:30)
-    const totalHours = hours;
-    const normalizedHours = totalHours % 24;
-    const daysOffset = Math.floor(totalHours / 24);
-
-    const result = new Date(date);
-    result.setDate(result.getDate() + daysOffset);
-    result.setHours(normalizedHours || 0, minutes || 0, 0, 0);
-
-    return result.getTime();
-}
+export { combineDateAndTime };
 
 /**
  * Groups logs by schedule for hierarchical display
@@ -181,16 +168,16 @@ export function extractSequenceEvents(events: PlaybackLogDetail[]): SequenceEven
 /**
  * Formats timestamp for display
  */
-export function formatEventTime(timestamp: number): string {
-    const date = new Date(timestamp);
+export function formatEventTime(timestamp: number, timeZone?: string): string {
+    const date = playerWallDate(timestamp, timeZone);
     return format(date, 'HH:mm:ss');
 }
 
 /**
  * Formats timestamp with date for display
  */
-export function formatEventDateTime(timestamp: number): string {
-    const date = new Date(timestamp);
+export function formatEventDateTime(timestamp: number, timeZone?: string): string {
+    const date = playerWallDate(timestamp, timeZone);
     return format(date, 'dd-MMM-yyyy HH:mm:ss');
 }
 

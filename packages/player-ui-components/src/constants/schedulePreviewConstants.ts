@@ -1,12 +1,14 @@
 import { SchedulePreviewSettings } from '../types/SchedulePreviewTypes';
+import { playerWallDate } from '../util/playerZone';
 
 export const DEFAULT_SCHEDULE_PREVIEW_MAX_EVENTS = 50000;
 
-// A function so the dates are taken when the preview opens, not when the bundle loaded
-export function defaultSchedulePreviewSettings(): SchedulePreviewSettings {
+// A function so the dates are taken when the preview opens, not when the bundle loaded.
+// The dates are wall dates on the player's clock.
+export function defaultSchedulePreviewSettings(timeZone?: string): SchedulePreviewSettings {
     return {
-        startDate: new Date(),
-        endDate: new Date(Date.now() + 8 * 60 * 60 * 1000), // 8 hours from now (reasonable default)
+        startDate: playerWallDate(Date.now(), timeZone),
+        endDate: playerWallDate(Date.now() + 8 * 60 * 60 * 1000, timeZone), // 8 hours from now (reasonable default)
         startTime: '00:00',
         endTime: '23:45',
         maxEvents: DEFAULT_SCHEDULE_PREVIEW_MAX_EVENTS,

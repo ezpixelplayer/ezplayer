@@ -12,24 +12,23 @@ import ScheduledPlaylistsList, {
     ScheduledPlaylistsListRef,
 } from './ScheduledPlaylistsList/ScheduledPlaylistsList';
 import GraphForSchedule from './GraphForSchedule';
-import { priorityToNumber, type ScheduledPlaylist } from '@ezplayer/ezplayer-core';
+import { getScheduleTimes, priorityToNumber, type ScheduledPlaylist } from '@ezplayer/ezplayer-core';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { combineDateAndTime } from '../../util/playerZone';
 
 interface SchedulePreviewProps {
     className?: string;
 }
 
-const combineDateAndTime = (date: Date, time: string) => {
-    const d = new Date(date);
-    const [hours, minutes] = time.split(':').map(Number);
-    d.setHours(hours ?? 0, minutes ?? 0, 0, 0);
-    return d.getTime();
-};
-
-function filterSchedulesBySettings(schedules: ScheduledPlaylist[], previewSettings: SettingsType): ScheduledPlaylist[] {
-    const start = combineDateAndTime(previewSettings.startDate, previewSettings.startTime);
-    const end = combineDateAndTime(previewSettings.endDate, previewSettings.endTime);
+function filterSchedulesBySettings(
+    schedules: ScheduledPlaylist[],
+    previewSettings: SettingsType,
+    timeZone?: string,
+): ScheduledPlaylist[] {
+    const start = combineDateAndTime(previewSettings.startDate, previewSettings.startTime, timeZone);
+    const end = combineDateAndTime(previewSettings.endDate, previewSettings.endTime, timeZone);
     return schedules.filter((sch) => {
-        const schStart = combineDateAndTime(new Date(sch.date), sch.fromTime);
+        const schStart = getScheduleTimes(sch, timeZone).startTimeMS;
         const timeMatches = schStart >= start && schStart <= end;
 
         let typeMatches = true;
@@ -43,7 +42,7 @@ function filterSchedulesBySettings(schedules: ScheduledPlaylist[], previewSettin
     });
 }
 
-function splitAndSortSchedulesByType(filteredSchedules: ScheduledPlaylist[]) {
+function splitAndSortSchedulesByType(filteredSchedules: ScheduledPlaylist[], timeZone?: string) {
     const background = filteredSchedules.filter((sch) => sch.scheduleType === 'background');
     const main = filteredSchedules.filter((sch) => sch.scheduleType !== 'background');
 
@@ -59,9 +58,7 @@ function splitAndSortSchedulesByType(filteredSchedules: ScheduledPlaylist[]) {
                 return priorityValueB - priorityValueA;
             }
 
-            const startTimeA = combineDateAndTime(new Date(a.date), a.fromTime);
-            const startTimeB = combineDateAndTime(new Date(b.date), b.fromTime);
-            return startTimeA - startTimeB;
+            return getScheduleTimes(a, timeZone).startTimeMS - getScheduleTimes(b, timeZone).startTimeMS;
         });
     };
 
@@ -72,7 +69,8 @@ function splitAndSortSchedulesByType(filteredSchedules: ScheduledPlaylist[]) {
 }
 
 export const SchedulePreview: React.FC<SchedulePreviewProps> = ({ className = '' }) => {
-    const [settings, setSettings] = useState<SettingsType>(defaultSchedulePreviewSettings);
+    const timeZone = usePlayerTimeZone();
+    const [settings, setSettings] = useState<SettingsType>(() => defaultSchedulePreviewSettings(timeZone));
     const [previewData, setPreviewData] = useState<ParallelSchedulePreviewData | null>(null);
     const [isGenerating, setIsGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -111,8 +109,11 @@ export const SchedulePreview: React.FC<SchedulePreviewProps> = ({ className = ''
             try {
                 setTimeout(() => {
                     try {
-                        const filteredSchedules = filterSchedulesBySettings(schedules, newSettings);
-                        const { backgroundSchedules, mainSchedules } = splitAndSortSchedulesByType(filteredSchedules);
+                        const filteredSchedules = filterSchedulesBySettings(schedules, newSettings, timeZone);
+                        const { backgroundSchedules, mainSchedules } = splitAndSortSchedulesByType(
+                            filteredSchedules,
+                            timeZone,
+                        );
 
                         if (backgroundSchedules.length === 0 && mainSchedules.length === 0) {
                             setError(
@@ -127,9 +128,16 @@ export const SchedulePreview: React.FC<SchedulePreviewProps> = ({ className = ''
                             playlists,
                             backgroundSchedules,
                             newSettings,
+                            timeZone,
                         );
 
-                        const mainData = generateSchedulePreview(sequences, playlists, mainSchedules, newSettings);
+                        const mainData = generateSchedulePreview(
+                            sequences,
+                            playlists,
+                            mainSchedules,
+                            newSettings,
+                            timeZone,
+                        );
 
                         // Combine the results into a parallel schedule preview
                         const combinedData: ParallelSchedulePreviewData = {
@@ -179,7 +187,7 @@ export const SchedulePreview: React.FC<SchedulePreviewProps> = ({ className = ''
                 setIsGenerating(false);
             }
         },
-        [sequences, playlists, schedules, hasData],
+        [sequences, playlists, schedules, hasData, timeZone],
     );
 
     // Handle timeline item click to scroll to specific schedule accordion
@@ -316,8 +324,8 @@ export const SchedulePreview: React.FC<SchedulePreviewProps> = ({ className = ''
                             <GraphForSchedule
                                 data={previewData}
                                 onItemClick={handleTimelineItemClick}
-                                selectedStartTime={combineDateAndTime(settings.startDate, settings.startTime)}
-                                selectedEndTime={combineDateAndTime(settings.endDate, settings.endTime)}
+                                selectedStartTime={combineDateAndTime(settings.startDate, settings.startTime, timeZone)}
+                                selectedEndTime={combineDateAndTime(settings.endDate, settings.endTime, timeZone)}
                             />
                             {/* Show filtered scheduled playlists below the timeline */}
                             {combinedPreviewData && (

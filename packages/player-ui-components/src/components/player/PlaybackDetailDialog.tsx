@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { playerWallDate, playerZoneSuffix } from '../../util/playerZone';
 import {
     Button,
     Chip,
@@ -31,9 +33,15 @@ interface PlaybackDetailDialogProps {
     allowStopControls?: boolean;
 }
 
-const formatClock = (ts?: number) =>
+/** A time of day on the player's clock. */
+const formatClock = (ts?: number, timeZone?: string) =>
     ts
-        ? new Date(ts).toLocaleString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+        ? playerWallDate(ts, timeZone).toLocaleString('en-GB', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              hour12: false,
+          }) + playerZoneSuffix(ts, timeZone)
         : '—';
 
 const formatSpan = (ms: number) => {
@@ -73,6 +81,7 @@ function cursorText(e: PlaybackStackEntry): string | undefined {
  * controls that act on one item at a time.
  */
 export const PlaybackDetailDialog = ({ open, onClose, allowStopControls = true }: PlaybackDetailDialogProps) => {
+    const timeZone = usePlayerTimeZone();
     const dispatch = useDispatch<AppDispatch>();
     const player = useSelector((s: RootState) => s.runtime.combined?.player);
     // Local time the status arrived; progress is interpolated from it, so clock
@@ -195,7 +204,7 @@ export const PlaybackDetailDialog = ({ open, onClose, allowStopControls = true }
                         )}
                         {top.ends_at && (
                             <Typography variant="caption" color="text.secondary">
-                                Scheduled until {formatClock(top.ends_at)}
+                                Scheduled until {formatClock(top.ends_at, timeZone)}
                             </Typography>
                         )}
                         <SongOrder order={order} entry={top} />
@@ -307,7 +316,7 @@ export const PlaybackDetailDialog = ({ open, onClose, allowStopControls = true }
                             <ListItem key={`${u.sequence_id ?? u.schedule_id}-${u.at}-${i}`} disableGutters>
                                 <ListItemText
                                     primary={u.item === 'Schedule' ? `Show: ${u.title}` : u.title}
-                                    secondary={`Starts ${formatClock(u.at)}${u.request_id ? ' (request)' : ''}`}
+                                    secondary={`Starts ${formatClock(u.at, timeZone)}${u.request_id ? ' (request)' : ''}`}
                                 />
                             </ListItem>
                         ))}

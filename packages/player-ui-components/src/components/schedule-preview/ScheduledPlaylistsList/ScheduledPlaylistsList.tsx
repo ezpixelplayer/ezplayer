@@ -1,4 +1,4 @@
-import { PlaylistRecord, priorityToNumber, ScheduledPlaylist } from '@ezplayer/ezplayer-core';
+import { getScheduleTimes, PlaylistRecord, priorityToNumber, ScheduledPlaylist } from '@ezplayer/ezplayer-core';
 import type { PlaybackStateSnapshot } from '@ezplayer/ezplayer-core';
 import CalendarTodayIcon from '@mui/icons-material/CalendarToday';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
@@ -22,6 +22,8 @@ import {
 import { Box } from '../../box/Box';
 import { alpha } from '@mui/material/styles';
 import { format, parseISO } from 'date-fns';
+import { usePlayerTimeZone } from '../../../hooks/usePlayerTimeZone';
+import { playerWallDate } from '../../../util/playerZone';
 import React, {
     forwardRef,
     startTransition,
@@ -212,6 +214,7 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
         );
 
         // Helper function to get schedule name
+        const timeZone = usePlayerTimeZone();
         const getScheduleName = (scheduleId: string) => {
             const schedule = schedulesList.find((s) => s.id === scheduleId);
             return schedule?.title || `Schedule ${scheduleId.slice(0, 8)}`;
@@ -250,15 +253,9 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
                     // Find the schedule in Redux store
                     const reduxSchedule = schedulesList.find((s: ScheduledPlaylist) => s.id === event.scheduleId);
                     if (reduxSchedule) {
-                        const scheduleDate = new Date(reduxSchedule.date);
                         const [fromHours, fromMinutes] = reduxSchedule.fromTime.split(':').map(Number);
                         const [toHours, toMinutes] = reduxSchedule.toTime.split(':').map(Number);
-
-                        const startTime = new Date(scheduleDate);
-                        startTime.setHours(fromHours, fromMinutes, 0, 0);
-
-                        const endTime = new Date(scheduleDate);
-                        endTime.setHours(toHours, toMinutes, 0, 0);
+                        const times = getScheduleTimes(reduxSchedule, timeZone);
 
                         // Calculate duration in milliseconds from the time values in Redux
                         const fromTimeInMinutes = fromHours * 60 + fromMinutes;
@@ -277,8 +274,8 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
                         schedules[event.scheduleId] = {
                             scheduleId: event.scheduleId,
                             playlistId: reduxSchedule.playlistId,
-                            startTime: startTime.getTime(),
-                            endTime: endTime.getTime(),
+                            startTime: times.startTimeMS,
+                            endTime: times.endTimeMS,
                             totalDuration: durationInMs,
                             sequences: [],
                             introPlaylist: undefined,
@@ -585,7 +582,7 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
             });
 
             return Object.values(schedules);
-        }, [data, playlists, sequences, schedulesList, getSequenceName]);
+        }, [data, playlists, sequences, schedulesList, getSequenceName, timeZone]);
 
         // Group processed schedules by date
         const schedulesByDate = useMemo(() => {
@@ -594,7 +591,7 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
             const groupedSchedules = new Map<string, ProcessedSchedule[]>();
 
             processedSchedules.forEach((schedule: ProcessedSchedule) => {
-                const date = format(schedule.startTime, 'yyyy-MM-dd');
+                const date = format(playerWallDate(schedule.startTime, timeZone), 'yyyy-MM-dd');
                 if (!groupedSchedules.has(date)) {
                     groupedSchedules.set(date, []);
                 }
@@ -644,7 +641,7 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
             );
 
             return sortedGroupedSchedules;
-        }, [processedSchedules, schedulesList]);
+        }, [processedSchedules, schedulesList, timeZone]);
 
         // Schedule accordions are only mounted while their date is expanded (unmountOnExit),
         // so a scroll request expands first and the effect below scrolls once the element exists.
@@ -654,11 +651,11 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
             (scheduleId: string) => {
                 const scheduleData = processedSchedules.find((schedule) => schedule.scheduleId === scheduleId);
                 if (!scheduleData) return;
-                setExpandedDate(format(scheduleData.startTime, 'yyyy-MM-dd'));
+                setExpandedDate(format(playerWallDate(scheduleData.startTime, timeZone), 'yyyy-MM-dd'));
                 setExpandedSchedule(scheduleId);
                 setPendingScrollId(scheduleId);
             },
-            [processedSchedules],
+            [processedSchedules, timeZone],
         );
 
         useEffect(() => {
@@ -1134,8 +1131,9 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
                                                                                               reduxSchedule.fromTime,
                                                                                           )
                                                                                         : format(
-                                                                                              new Date(
+                                                                                              playerWallDate(
                                                                                                   schedule.startTime,
+                                                                                                  timeZone,
                                                                                               ),
                                                                                               'HH:mm',
                                                                                           );
@@ -1186,8 +1184,9 @@ const ScheduledPlaylistsList = forwardRef<ScheduledPlaylistsListRef, ScheduledPl
                                                                                               reduxSchedule.toTime,
                                                                                           )
                                                                                         : format(
-                                                                                              new Date(
+                                                                                              playerWallDate(
                                                                                                   schedule.endTime,
+                                                                                                  timeZone,
                                                                                               ),
                                                                                               'HH:mm',
                                                                                           );

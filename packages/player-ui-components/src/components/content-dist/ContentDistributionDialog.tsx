@@ -5,6 +5,7 @@
  * state rather than taking a snapshot as a prop.
  */
 
+import { usePlayerClock } from '../../hooks/usePlayerTimeZone';
 import {
     Alert,
     Button,
@@ -54,6 +55,7 @@ const ACTION_CHIP: Record<
 };
 
 export const ContentDistributionDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+    const clock = usePlayerClock();
     const dispatch = useDispatch<AppDispatch>();
     const devices = useSelector((s: RootState) => s.controllerOps.devices);
     const contentDist = useSelector((s: RootState) => s.controllerOps.contentDist);
@@ -173,7 +175,7 @@ export const ContentDistributionDialog: React.FC<{ open: boolean; onClose: () =>
                             {report.cancelled && ' (cancelled)'}
                         </Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                            {new Date(report.startedAt).toLocaleString()} ·{' '}
+                            {clock.dateTime(report.startedAt)} ·{' '}
                             {formatDuration(
                                 new Date(report.finishedAt).getTime() - new Date(report.startedAt).getTime(),
                             )}{' '}

@@ -1,6 +1,7 @@
 import { isElectron } from '@ezplayer/shared-ui-components';
 import { useEffect, useState } from 'react';
 import { useApiBase } from '../util/ApiBaseProvider';
+import { notePlayerTimeZone, resolveApiBaseUrl } from './usePlayerTimeZone';
 import {
     ClockSkewSeverity,
     classifyClockSkew,
@@ -38,13 +39,6 @@ export interface PlayerSystemTimeState {
     clockOffsetMs?: number;
     skewSeverity: ClockSkewSeverity;
     skewLabel?: string;
-}
-
-function resolveApiBaseUrl(apiBase: string): string | undefined {
-    const trimmed = apiBase.replace(/\/+$/, '');
-    if (trimmed) return trimmed;
-    if (typeof window !== 'undefined') return window.location.origin.replace(/\/+$/, '');
-    return undefined;
 }
 
 async function samplePlayerClock(apiBaseUrl: string): Promise<ClockSample | undefined> {
@@ -103,7 +97,10 @@ export function usePlayerSystemTime(): PlayerSystemTimeState {
             void measurePlayerClock(baseUrl).then((sample) => {
                 if (cancelled || !sample) return;
                 setClockOffsetMs(sample.offsetMs);
-                if (sample.timeZone) setPlayerTimeZone(sample.timeZone);
+                if (sample.timeZone) {
+                    setPlayerTimeZone(sample.timeZone);
+                    notePlayerTimeZone(baseUrl, sample.timeZone);
+                }
             });
         };
         sync();

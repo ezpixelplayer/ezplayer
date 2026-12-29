@@ -1,3 +1,4 @@
+import { usePlayerClock } from '../../hooks/usePlayerTimeZone';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
@@ -845,6 +846,7 @@ const GridRow: React.FC<{
     onPromote,
     onDelete,
 }) => {
+    const clock = usePlayerClock();
     const [open, setOpen] = useState(false);
     const [errorAnchor, setErrorAnchor] = useState<HTMLElement | null>(null);
     const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -1123,7 +1125,7 @@ const GridRow: React.FC<{
                         variant={ghost ? 'filled' : 'outlined'}
                         title={
                             d?.unreachable
-                                ? `${d.error ?? 'not responding'} — last answered ${new Date(d.seenAt).toLocaleString()}`
+                                ? `${d.error ?? 'not responding'} — last answered ${clock.dateTime(d.seenAt)}`
                                 : meta.title
                         }
                     />
@@ -1172,7 +1174,7 @@ const GridRow: React.FC<{
                                             variant="caption"
                                             sx={{ display: 'block', color: 'text.secondary', mt: 0.5 }}
                                         >
-                                            {new Date(failedOp.finishedAt).toLocaleString()}
+                                            {clock.dateTime(failedOp.finishedAt)}
                                         </Typography>
                                     )}
                                     <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 1 }}>
@@ -1547,7 +1549,7 @@ const GridRow: React.FC<{
                                         )}
                                         <Typography variant="caption" sx={{ color: 'text.secondary' }}>
                                             {contentStatusLines(d.contentStatus).join(' · ')} ·{' '}
-                                            {new Date(d.contentStatus.checkedAt).toLocaleString()}
+                                            {clock.dateTime(d.contentStatus.checkedAt)}
                                         </Typography>
                                         <Button
                                             size="small"

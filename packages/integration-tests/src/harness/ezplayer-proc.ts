@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, '../../../../apps/ezplayer-ui-electron');
 
-function electronBinary(): string {
+export function electronBinary(): string {
     const require = createRequire(path.join(appDir, 'package.json'));
     // Requiring 'electron' from plain Node returns the executable path.
     return require('electron') as unknown as string;
@@ -207,6 +207,8 @@ export interface StartOptions {
     /** Play audio on this machine's speakers, and list its output devices in
      *  Settings. Headless does neither without it. */
     localAudio?: boolean;
+    /** IANA zone the player runs in, as on a machine set to it. Default: this machine's. */
+    timeZone?: string;
 }
 
 export async function startEzPlayer(showFolder: string, opts: StartOptions = {}): Promise<EzPlayerProc> {
@@ -247,6 +249,7 @@ export async function startEzPlayer(showFolder: string, opts: StartOptions = {})
                 EZP_RENDERER_DIST: '1',
                 EZP_DIAG_URL: opts.diagUrl ?? '',
                 EZP_FAULT: (opts.faults ?? []).join(','),
+                ...(opts.timeZone ? { TZ: opts.timeZone } : {}),
             },
         },
     );

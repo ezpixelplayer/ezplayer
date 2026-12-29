@@ -39,6 +39,8 @@ describe('generateDailyOccurrences', () => {
                 frequency: 'daily',
                 startDate: midnight(2026, 7, 10),
                 endDate: midnight(2026, 7, 14),
+                startDay: '2026-08-10',
+                endDay: '2026-08-14',
             });
         }
     });
@@ -94,6 +96,8 @@ describe('generateSelectedDaysOccurrences', () => {
                 byWeekDay: ['Mon', 'Wed', 'Fri'],
                 startDate: midnight(2026, 7, 10),
                 endDate: midnight(2026, 7, 23),
+                startDay: '2026-08-10',
+                endDay: '2026-08-23',
             });
         }
     });
