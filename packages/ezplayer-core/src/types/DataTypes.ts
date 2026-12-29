@@ -1335,7 +1335,7 @@ export type FullPlayerState = {
 };
 
 // -- player apps ---------------------------------------------------------------
-// Third-party programs that run next to the player: the player installs them into
+// Third-party programs that run with the player: the player installs them into
 // the show folder, starts them, serves their pages, stores their data and routes
 // events to them. See doc/design/player-apps.md in the private repo.
 

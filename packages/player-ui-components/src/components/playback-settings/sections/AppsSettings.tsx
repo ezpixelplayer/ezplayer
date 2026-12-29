@@ -1070,7 +1070,7 @@ const InstallDialog: React.FC<{
                         <Typography color="text.secondary" variant="body2">
                             {q
                                 ? 'Nothing matches.'
-                                : 'No apps yet. Apps are small programs that run next to the player: games on a matrix, messages from visitors’ phones, props they can light up.'}
+                                : 'No apps yet. Apps are programs that run with the player: games on a matrix, messages from visitors’ phones, props they can light up.'}
                         </Typography>
                     )}
                     {installed.map((a) => {

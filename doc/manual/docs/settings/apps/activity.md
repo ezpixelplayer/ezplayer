@@ -9,6 +9,8 @@ title: Activity
 the counting; apps report nothing, so every app is measured the same way. Time while the computer
 sleeps is not counted.
 
+![App activity](/img/apps-activity.png)
+
 ## The table
 
 Every instance has a row, including instances you have removed, which are marked **(removed)** so an

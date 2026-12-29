@@ -29,6 +29,12 @@ const sidebars = {
         },
         {
             type: 'category',
+            label: 'How-To Guides',
+            collapsed: false,
+            items: ['guides/add-an-app', 'guides/apps-from-the-cloud'],
+        },
+        {
+            type: 'category',
             label: 'Using The Cloud',
             collapsed: true,
             items: [
@@ -81,6 +87,7 @@ const sidebars = {
                 'advanced/brightness',
                 'advanced/viewer-control',
                 'advanced/virtual-matrix',
+                'advanced/apps',
             ],
         },
         {
@@ -123,6 +130,7 @@ const sidebars = {
                 'reference/cli',
                 'reference/env-variables',
                 'reference/api',
+                'reference/writing-an-app',
                 'reference/fpp-compat',
             ],
         },
