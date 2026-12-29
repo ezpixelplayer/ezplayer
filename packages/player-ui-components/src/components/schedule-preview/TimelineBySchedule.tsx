@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import { Timeline, moment } from 'vis-timeline/standalone';
+import * as visTimeline from 'vis-timeline/standalone';
+import { Timeline, type MomentConstructor1 } from 'vis-timeline/standalone';
 import { DataSet } from 'vis-data';
 import { format } from 'date-fns';
 import { useSelector } from 'react-redux';
@@ -28,6 +29,9 @@ import {
     resolveScheduleDisplaySwatch,
 } from '../../util/scheduleDisplayColor';
 import type { PaletteColor } from '@mui/material/styles';
+
+// The standalone build's own moment; its typings omit the export under bundler resolution.
+const moment = (visTimeline as unknown as { moment: MomentConstructor1 }).moment;
 
 interface TimelineByScheduleProps {
     data: PlaybackLogDetail[];
