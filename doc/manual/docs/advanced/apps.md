@@ -38,23 +38,21 @@ field does, see the [Apps screen reference](../settings/apps/overview.md). To ma
 ## Apps and instances
 
 An **app** is the program itself. An **instance** is one copy of it that you have added to your show,
-with its own name and settings. You can add several copies of the same app, for example a message board on
+with its own name and settings. You can add several instances of the same app, for example a message board on
 each of two matrices, or a game on each of two trees.
 
 Each line on the Apps window is one instance. Its controls and status labels are listed under
 [Instance rows](../settings/apps/overview.md#instance-rows), and its settings under
 [Instance settings](../settings/apps/instances.md#instance-settings).
 
-The instance's name becomes its web address: `/apps/<name>/`. "Front Tree" becomes `/apps/front-tree/`.
-Visitors open it at `http://<player>:3000/apps/<name>/` on your home network, or through your show page
-over the internet.
+The instance's name becomes part of its web address: `/apps/<name>/`. "Front Tree" becomes `/apps/front-tree/`, at `http://<player>:3000/apps/<name>/` on your home network.  (This is for the show owner; visitors will likely use the cloud page to access apps.)
 
 The instance's own data, such as scores and uploads, is kept in `<show folder>/apps-data/<name>/`.
 Installing the app again keeps it.
 
 ### Enabled versus Start and Stop
 
-These two are easy to mix up:
+Apps can be started and stopped manually for testing purposes, but usually run on a schedule unless disabled:
 
 - **Enabled** means "run this whenever the schedule allows, starting with the show." A new instance is
   **off** until you switch it on.
@@ -70,7 +68,7 @@ Each instance has one of three settings:
 - **Public**: listed on your show page and open over the internet.
 - **Unlisted**: open over the internet to anyone with the link, but not listed.
 - **Local only**: only on your home network. The cloud says "only at the show." Good for an app you
-  run in person, like a selfie board you carry around.
+  run in person, like a selfie board you carry around, or for integration with other apps.
 
 ## Installing apps
 
@@ -88,7 +86,7 @@ Apps run with the same permissions as the player itself. Install only apps you t
 
 ### Python and other runtimes
 
-- **JavaScript** apps use the player's own Node. You don't need to install anything.
+- **JavaScript** apps use the player's own Node.js. You don't need to install anything.
 - **Python** apps need Python 3 on the player computer. Install it from python.org (on Windows, tick
   "Add python.exe to PATH") or enter its location under **Runtimes** in **Options**. The Raspberry Pi image
   already has it.
