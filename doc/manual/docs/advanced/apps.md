@@ -27,7 +27,7 @@ You control all of them from the **Apps** tile in [Settings](../settings/overvie
 
 **Want to get going?** Start with one of these:
 
-- [Add an app to your show](../guides/add-an-app.md): pick an app, turn it on, try it on your phone.
+- [Add a game or other app to your show](../guides/add-an-app.md): pick an app, turn it on, try it on your phone.
 - [Let visitors use an app over the internet](../guides/apps-from-the-cloud.md): make it work through your
   EZRGB show page.
 

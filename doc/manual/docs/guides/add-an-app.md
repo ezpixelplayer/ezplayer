@@ -3,7 +3,7 @@ sidebar_position: 1
 title: Add a game to your show
 ---
 
-# Add an app to your show
+# Add a game to your show
 
 **What you'll do:** put a game or other interactive app on your show, turn it on, and try it from your phone.
 

@@ -8,7 +8,7 @@ title: Let visitors use an app over the internet
 **What you'll do:** make an app you've already added work for people who are not on your Wi-Fi, so
 they can play from their own phones through your EZRGB show page.
 
-**Before this:** [add an app to your show](./add-an-app.md) and check that it works on your own network.
+**Before this:** [add a game or other app to your show](./add-an-app.md) and check that it works on your own network.
 
 ## How it works
 

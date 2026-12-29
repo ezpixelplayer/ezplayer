@@ -29,7 +29,7 @@ const sidebars = {
         },
         {
             type: 'category',
-            label: 'Apps Guides',
+            label: 'How-To Guides',
             collapsed: false,
             items: ['guides/add-an-app', 'guides/apps-from-the-cloud'],
         },
