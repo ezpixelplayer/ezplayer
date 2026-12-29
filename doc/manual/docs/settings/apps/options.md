@@ -7,6 +7,8 @@ title: Options
 
 **Options** on the Apps screen holds settings that apply to every instance, in four sections.
 
+![App options](/img/apps-options.png)
+
 ## Defaults for apps
 
 - **Frame rate**: 10, 20, 25, 30, 40, 50 or 60 fps. 20 and 40 line up with most sequences.

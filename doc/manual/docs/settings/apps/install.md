@@ -5,8 +5,11 @@ title: Install or update apps
 
 # Install or update apps
 
-Opened by **Install or update apps** on the Apps screen. For the folder layout and manifest of an
-installed app, see [Installing](../../advanced/apps.md#installing-apps).
+Opened by **Install or update apps** on the Apps screen. For where apps come from and what
+they need, see [Installing apps](../../advanced/apps.md#installing-apps). To make your own, see
+[Writing an app](../../reference/writing-an-app.md).
+
+![Install or update apps](/img/apps-install.png)
 
 ## The app list
 

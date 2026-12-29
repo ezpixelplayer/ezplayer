@@ -2281,7 +2281,8 @@ Requires EZPlayer 0.7 or later.
 Apps are programs the player installs into the show folder, starts and supervises. The player serves
 their pages, keeps their documents and delivers events to them. Everything an app does to the show
 goes through the other APIs on this page: overlays, scene objects, audio buses. See
-[Apps](../advanced/apps.md) for the owner's view.
+[Apps](../advanced/apps.md) for the owner's view, and [Writing an app](./writing-an-app.md) for an
+introduction.
 
 #### The package
 
