@@ -35,11 +35,15 @@ If it says **Cloud paused**, click **Resume Cloud**.
 
 You do this once on the [EZRGB website](https://ezrgb.com).
 
+![My Show Settings on EZRGB](/img/apps-show-settings.png)
+
 1. Sign in and open **My Show Settings**.
 2. Turn on **Viewer page** and choose a **URL slug**.
 3. Use **Share link** to copy the address. Your show page lives at
    `https://api.ezplayer.dev/shows/<slug>`.
-4. Help the viewers find your app by enabling the app widget.
+4. Under **Page sections**, turn on the **Apps** widget. This is the list of your Public apps that
+   visitors see on your show page. Without it, visitors can't find your app from the show page.
+   (If you use a **Page template**, add the apps widget token where you want the list to appear.)
 
 The full walkthrough, including themes and the song list, is in
 [Setting Up a Viewer Page](../cloud/viewer-page.md).
