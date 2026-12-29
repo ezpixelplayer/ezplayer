@@ -10,7 +10,7 @@ Requires EZPlayer 0.7 or later.
 :::
 
 The **Apps** tile is where you install, configure, start and stop the [apps](../../advanced/apps.md)
-that run next to the player.
+that run with the player.
 
 **New to apps?** Follow [Add a game or other app to your show](../../guides/add-an-app.md), then
 [Let visitors use an app over the internet](../../guides/apps-from-the-cloud.md). The pages in this section
