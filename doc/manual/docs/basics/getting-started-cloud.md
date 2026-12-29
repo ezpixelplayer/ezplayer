@@ -38,7 +38,7 @@ appears under **EZPlayer** in your EZRGB account.
 
 Click **Cloud** in the left menu. The top card should say **Cloud connected**.
 
-![Cloud screen](/img/cloud-screen.png)
+![Cloud screen](/img/cloud-screen-connected.png)
 
 The chip next to it says who owns your layout:
 

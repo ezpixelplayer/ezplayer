@@ -26,7 +26,7 @@ Your player must also stay on and online, as visitors are using it through the c
 1. Click **Cloud** in the left menu.
 2. Look at the top card. It should say **Cloud connected**.
 
-![Cloud screen showing Cloud connected](/img/cloud-screen.png)
+![Cloud screen showing Cloud connected](/img/cloud-screen-connected.png)
 
 If it says **Not connected to cloud**, register the player first. See [Registering](../cloud/registering.md).
 If it says **Cloud paused**, click **Resume Cloud**.
