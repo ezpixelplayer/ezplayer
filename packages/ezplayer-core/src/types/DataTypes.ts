@@ -144,7 +144,10 @@ export interface ScheduledPlaylist {
      */
     startEveryMinutes?: number;
     title: string;
+    /** Deprecated: Midnight of the starting the day in TZ of save, as epoch ms. `day` replaces this. */
     date: number;
+    /** The calendar day on the player's clock, "YYYY-MM-DD". Absent in older data, which populated `date`. */
+    day?: string;
     fromTime: string;
     toTime: string;
     playlistTitle: string; // Materialized join?
@@ -173,6 +176,9 @@ interface RecurrenceRule {
     byWeekDay?: string[];
     startDate: number;
     endDate: number;
+    /** "YYYY-MM-DD" forms of the two above, read the same way as `day`. */
+    startDay?: string;
+    endDay?: string;
 }
 
 export type PlaylistTags = string[];

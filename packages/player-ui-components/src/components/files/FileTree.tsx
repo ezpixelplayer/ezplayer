@@ -248,7 +248,7 @@ export function formatSize(bytes: number): string {
     return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
-export function formatWhen(epochMs: number): string {
+export function formatWhen(epochMs: number, dateTime = (ms: number) => new Date(ms).toLocaleString()): string {
     if (!epochMs) return '—';
-    return new Date(epochMs).toLocaleString();
+    return dateTime(epochMs);
 }

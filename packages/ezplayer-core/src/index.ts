@@ -352,6 +352,7 @@ export {
     type UpcomingPlaybackActions,
     getNextStartEverySlot,
     getPlaylistDurationMS,
+    getScheduleDay,
     getScheduleTimes,
     getSeqTimesMS,
     getStartEveryMS,
@@ -360,6 +361,19 @@ export {
     PlayerRunState,
     RepeatGuard,
 } from './util/schedulecomp';
+
+export {
+    type CalendarDay,
+    type WallTime,
+    epochFromWallTime,
+    foreignTimeZone,
+    formatDayString,
+    parseDayString,
+    startOfDayIn,
+    systemTimeZone,
+    wallTimeAt,
+    zoneOffsetMinutes,
+} from './util/zonedTime';
 
 export {
     getActiveVolumeSchedule,

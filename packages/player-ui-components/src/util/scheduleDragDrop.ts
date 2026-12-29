@@ -5,9 +5,9 @@
  */
 
 import { ScheduledPlaylist, getScheduleTimes } from '@ezplayer/ezplayer-core';
-import { convertDateToMilliseconds, timestampToDate } from '@ezplayer/shared-ui-components';
 import { format, isSameDay } from 'date-fns';
 import { v4 as uuidv4 } from 'uuid';
+import { ruleEndDay, ruleStartDay, scheduleDay, scheduleDayFields } from './playerZone';
 import { generateDailyOccurrences, generateSelectedDaysOccurrences, type RecurrenceOption } from './scheduleRecurrence';
 
 export type ScheduleOccurrenceRole = 'single' | 'first' | 'middle' | 'last';
@@ -78,7 +78,7 @@ export function getFillDateRange(sourceDate: Date, destinationDate: Date): { sta
 }
 
 function stripOccurrenceFields(schedule: ScheduledPlaylist): Partial<ScheduledPlaylist> {
-    const { id: _id, date: _date, baseScheduleId: _base, recurrenceRule: _rule, ...rest } = schedule;
+    const { id: _id, date: _date, day: _day, baseScheduleId: _base, recurrenceRule: _rule, ...rest } = schedule;
     return rest;
 }
 
@@ -110,13 +110,14 @@ export function buildMoveOrCopySchedule(
     sourceSchedule: ScheduledPlaylist,
     destinationDate: Date,
     operation: 'copy' | 'move',
+    timeZone?: string,
 ): ScheduledPlaylist {
-    const destinationDateMS = convertDateToMilliseconds(destinationDate);
+    const destination = scheduleDayFields(destinationDate, timeZone);
     if (operation === 'copy') {
         return {
             ...detachFromSeries(sourceSchedule),
             id: uuidv4(),
-            date: destinationDateMS,
+            ...destination,
             updatedAt: Date.now(),
             deleted: false,
         };
@@ -127,7 +128,7 @@ export function buildMoveOrCopySchedule(
     const moved = isRecurringSchedule(sourceSchedule) ? detachFromSeries(sourceSchedule) : sourceSchedule;
     return {
         ...moved,
-        date: destinationDateMS,
+        ...destination,
         updatedAt: Date.now(),
         deleted: false,
     };
@@ -136,21 +137,27 @@ export function buildMoveOrCopySchedule(
 export function buildFillSchedules(
     sourceSchedule: ScheduledPlaylist,
     destinationDate: Date,
+    timeZone?: string,
 ): {
     schedulesToDelete: ScheduledPlaylist[];
     schedulesToCreate: ScheduledPlaylist[];
     schedulesToUpdate: ScheduledPlaylist[];
 } {
-    const sourceDate = timestampToDate(sourceSchedule.date);
+    const sourceDate = scheduleDay(sourceSchedule, timeZone);
     const { startDate, endDate } = getFillDateRange(sourceDate, destinationDate);
     const baseScheduleId = uuidv4();
     const baseSchedule = buildBaseScheduleFromOccurrence(sourceSchedule, baseScheduleId);
 
-    const schedulesToCreate = generateDailyOccurrences(startDate, endDate, {
-        ...baseSchedule,
-        recurrence: 'daily' as RecurrenceOption,
-        baseScheduleId,
-    });
+    const schedulesToCreate = generateDailyOccurrences(
+        startDate,
+        endDate,
+        {
+            ...baseSchedule,
+            recurrence: 'daily' as RecurrenceOption,
+            baseScheduleId,
+        },
+        timeZone,
+    );
 
     return {
         schedulesToDelete: [{ ...sourceSchedule, deleted: true, updatedAt: Date.now() }],
@@ -159,8 +166,8 @@ export function buildFillSchedules(
     };
 }
 
-function dateToKey(date: Date | number): string {
-    return format(typeof date === 'number' ? timestampToDate(date) : date, 'yyyy-MM-dd');
+function dateToKey(schedule: ScheduledPlaylist, timeZone?: string): string {
+    return format(scheduleDay(schedule, timeZone), 'yyyy-MM-dd');
 }
 
 function generateTargetSeries(
@@ -168,23 +175,35 @@ function generateTargetSeries(
     baseScheduleId: string,
     newStart: Date,
     newEnd: Date,
+    timeZone?: string,
 ): ScheduledPlaylist[] {
     const recurrence = (template.recurrence as RecurrenceOption) || 'daily';
     const baseSchedule = buildBaseScheduleFromOccurrence(template, baseScheduleId);
 
     if (recurrence === 'selectedDays') {
-        return generateSelectedDaysOccurrences(newStart, newEnd, template.recurrenceRule?.byWeekDay || [], {
-            ...baseSchedule,
-            recurrence: 'selectedDays',
-            baseScheduleId,
-        });
+        return generateSelectedDaysOccurrences(
+            newStart,
+            newEnd,
+            template.recurrenceRule?.byWeekDay || [],
+            {
+                ...baseSchedule,
+                recurrence: 'selectedDays',
+                baseScheduleId,
+            },
+            timeZone,
+        );
     }
 
-    return generateDailyOccurrences(newStart, newEnd, {
-        ...baseSchedule,
-        recurrence: 'daily',
-        baseScheduleId,
-    });
+    return generateDailyOccurrences(
+        newStart,
+        newEnd,
+        {
+            ...baseSchedule,
+            recurrence: 'daily',
+            baseScheduleId,
+        },
+        timeZone,
+    );
 }
 
 export function buildBoundaryChangeSchedules(
@@ -192,6 +211,7 @@ export function buildBoundaryChangeSchedules(
     allSchedules: ScheduledPlaylist[],
     destinationDate: Date,
     boundary: 'start' | 'end',
+    timeZone?: string,
 ): {
     schedulesToDelete: ScheduledPlaylist[];
     schedulesToCreate: ScheduledPlaylist[];
@@ -202,11 +222,11 @@ export function buildBoundaryChangeSchedules(
 
     const template = series[0];
     const currentStart = template.recurrenceRule?.startDate
-        ? timestampToDate(template.recurrenceRule.startDate)
-        : timestampToDate(template.date);
+        ? ruleStartDay(template.recurrenceRule, timeZone)
+        : scheduleDay(template, timeZone);
     const currentEnd = template.recurrenceRule?.endDate
-        ? timestampToDate(template.recurrenceRule.endDate)
-        : timestampToDate(series[series.length - 1].date);
+        ? ruleEndDay(template.recurrenceRule, timeZone)
+        : scheduleDay(series[series.length - 1], timeZone);
 
     const newStart = boundary === 'start' ? destinationDate : currentStart;
     const newEnd = boundary === 'end' ? destinationDate : currentEnd;
@@ -216,20 +236,22 @@ export function buildBoundaryChangeSchedules(
     }
 
     const baseScheduleId = template.baseScheduleId || template.id;
-    const targetSeries = generateTargetSeries(template, baseScheduleId, newStart, newEnd);
-    const existingByDateKey = new Map(series.map((occurrence) => [dateToKey(occurrence.date), occurrence]));
-    const targetByDateKey = new Map(targetSeries.map((occurrence) => [dateToKey(occurrence.date), occurrence]));
+    const targetSeries = generateTargetSeries(template, baseScheduleId, newStart, newEnd, timeZone);
+    const existingByDateKey = new Map(series.map((occurrence) => [dateToKey(occurrence, timeZone), occurrence]));
+    const targetByDateKey = new Map(targetSeries.map((occurrence) => [dateToKey(occurrence, timeZone), occurrence]));
 
     const schedulesToDelete = series
-        .filter((occurrence) => !targetByDateKey.has(dateToKey(occurrence.date)))
+        .filter((occurrence) => !targetByDateKey.has(dateToKey(occurrence, timeZone)))
         .map((occurrence) => ({ ...occurrence, deleted: true, updatedAt: Date.now() }));
 
-    const schedulesToCreate = targetSeries.filter((occurrence) => !existingByDateKey.has(dateToKey(occurrence.date)));
+    const schedulesToCreate = targetSeries.filter(
+        (occurrence) => !existingByDateKey.has(dateToKey(occurrence, timeZone)),
+    );
 
     const schedulesToUpdate = series
-        .filter((occurrence) => targetByDateKey.has(dateToKey(occurrence.date)))
+        .filter((occurrence) => targetByDateKey.has(dateToKey(occurrence, timeZone)))
         .map((occurrence) => {
-            const targetOccurrence = targetByDateKey.get(dateToKey(occurrence.date))!;
+            const targetOccurrence = targetByDateKey.get(dateToKey(occurrence, timeZone))!;
             return {
                 ...occurrence,
                 recurrenceRule: targetOccurrence.recurrenceRule,
@@ -249,13 +271,14 @@ export function findScheduleConflicts(
     candidateSchedules: ScheduledPlaylist[],
     existingSchedules: ScheduledPlaylist[],
     excludeIds: Set<string> = new Set(),
+    timeZone?: string,
 ): string[] {
     const activeExisting = existingSchedules.filter((s) => !s.deleted && !excludeIds.has(s.id));
     const conflictMessages: string[] = [];
 
     for (const candidate of candidateSchedules) {
         const destinationExistingSchedules = activeExisting.filter((s) =>
-            isSameDay(timestampToDate(s.date), timestampToDate(candidate.date)),
+            isSameDay(scheduleDay(s, timeZone), scheduleDay(candidate, timeZone)),
         );
 
         const mergedDestinationSchedules = [
@@ -264,10 +287,10 @@ export function findScheduleConflicts(
         ];
 
         try {
-            const candidateTimes = getScheduleTimes(candidate);
+            const candidateTimes = getScheduleTimes(candidate, timeZone);
             const overlappingSchedules = mergedDestinationSchedules.filter((existing) => {
                 if (existing.id === candidate.id) return false;
-                const existingTimes = getScheduleTimes(existing);
+                const existingTimes = getScheduleTimes(existing, timeZone);
                 return (
                     candidateTimes.startTimeMS < existingTimes.endTimeMS &&
                     candidateTimes.endTimeMS > existingTimes.startTimeMS
@@ -293,6 +316,7 @@ export function buildDragOperationPayload(
     sourceSchedule: ScheduledPlaylist,
     destinationDate: Date,
     allSchedules: ScheduledPlaylist[],
+    timeZone?: string,
 ):
     | {
           schedulesToDelete: ScheduledPlaylist[];
@@ -302,19 +326,19 @@ export function buildDragOperationPayload(
     | { singleSchedule: ScheduledPlaylist }
     | null {
     if (operation === 'copy' || operation === 'move') {
-        return { singleSchedule: buildMoveOrCopySchedule(sourceSchedule, destinationDate, operation) };
+        return { singleSchedule: buildMoveOrCopySchedule(sourceSchedule, destinationDate, operation, timeZone) };
     }
 
     if (operation === 'fill') {
-        return buildFillSchedules(sourceSchedule, destinationDate);
+        return buildFillSchedules(sourceSchedule, destinationDate, timeZone);
     }
 
     if (operation === 'changeStartDate') {
-        return buildBoundaryChangeSchedules(sourceSchedule, allSchedules, destinationDate, 'start');
+        return buildBoundaryChangeSchedules(sourceSchedule, allSchedules, destinationDate, 'start', timeZone);
     }
 
     if (operation === 'changeEndDate') {
-        return buildBoundaryChangeSchedules(sourceSchedule, allSchedules, destinationDate, 'end');
+        return buildBoundaryChangeSchedules(sourceSchedule, allSchedules, destinationDate, 'end', timeZone);
     }
 
     return null;

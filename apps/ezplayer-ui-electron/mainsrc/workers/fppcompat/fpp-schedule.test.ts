@@ -78,6 +78,7 @@ describe('fppScheduleToRecords', () => {
         expect(records.every((r) => r.baseScheduleId === records[0].baseScheduleId)).toBe(true);
         // consecutive days
         expect(new Date(records[1].date).getDate() - new Date(records[0].date).getDate()).toBe(1);
+        expect(records.slice(0, 2).map((r) => r.day)).toEqual(['2026-07-15', '2026-07-16']);
     });
 
     it('filters weekend-only entries to Sat/Sun and maps stopType', () => {

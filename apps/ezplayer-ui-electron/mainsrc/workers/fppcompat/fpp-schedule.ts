@@ -8,7 +8,12 @@
  */
 
 import * as crypto from 'crypto';
-import type { PlaylistRecord, ScheduledPlaylist, ScheduleEndPolicy } from '@ezplayer/ezplayer-core';
+import {
+    type PlaylistRecord,
+    type ScheduledPlaylist,
+    type ScheduleEndPolicy,
+    getScheduleDay,
+} from '@ezplayer/ezplayer-core';
 
 export const MATERIALIZE_DAYS = 400; // ~13 months: covers a full season plan
 
@@ -110,6 +115,12 @@ function ymd(d: Date): string {
     return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 
+/** A record's (or rule end's) calendar day as a local Date. */
+function dayOf(src: { date: number; day?: string }): Date {
+    const d = getScheduleDay(src);
+    return new Date(d.year, d.month - 1, d.day);
+}
+
 function stopTypeToEndPolicy(stopType: number | undefined): ScheduleEndPolicy {
     switch (stopType) {
         case 1:
@@ -190,6 +201,8 @@ export function fppScheduleToRecords(
             byWeekDay: daySet.size === 7 ? undefined : weekdays,
             startDate: startDate.getTime(),
             endDate: endDate.getTime(),
+            startDay: ymd(startDate),
+            endDay: ymd(endDate),
         };
 
         for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
@@ -202,6 +215,7 @@ export function fppScheduleToRecords(
                 title: pl.title,
                 playlistTitle: pl.title,
                 date: d.getTime(),
+                day: ymd(d),
                 fromTime,
                 toTime,
                 duration: 0,
@@ -235,15 +249,15 @@ export function recordsToFppSchedule(records: ScheduledPlaylist[] | undefined): 
         const weekdays =
             rule?.frequency === 'daily'
                 ? [...DAY_NAMES]
-                : (rule?.byWeekDay ?? [...new Set(group.map((r) => DAY_NAMES[new Date(r.date).getDay()]))]);
+                : (rule?.byWeekDay ?? [...new Set(group.map((r) => DAY_NAMES[dayOf(r).getDay()]))]);
         out.push({
             enabled: first.enabled === false ? 0 : 1,
             playlist: first.playlistTitle || first.title,
             day: weekdaysToFppDay(weekdays),
             startTime: hhmmss(first.fromTime),
             endTime: hhmmss(first.toTime),
-            startDate: ymd(new Date(rule?.startDate ?? first.date)),
-            endDate: ymd(new Date(rule?.endDate ?? group[group.length - 1].date)),
+            startDate: ymd(dayOf(rule ? { date: rule.startDate, day: rule.startDay } : first)),
+            endDate: ymd(dayOf(rule ? { date: rule.endDate, day: rule.endDay } : group[group.length - 1])),
             repeat: first.loop ? 1 : 0,
             stopType: endPolicyToStopType(first.endPolicy),
         });
@@ -296,7 +310,7 @@ function dateInt(date: string | undefined): number {
 /** Epoch ms for a record's "HH:MM" time on its own date. */
 function occurrenceTime(rec: ScheduledPlaylist, time: string): number {
     const [h, m, s] = hhmmss(time).split(':').map(Number);
-    const d = new Date(rec.date);
+    const d = dayOf(rec);
     d.setHours(h, m, s ?? 0, 0);
     return d.getTime();
 }

@@ -5,6 +5,7 @@
  * per-sequence detail dialog.
  */
 
+import { usePlayerClock } from '../../hooks/usePlayerTimeZone';
 import SettingsRounded from '@mui/icons-material/SettingsRounded';
 import SendRounded from '@mui/icons-material/SendRounded';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
@@ -38,6 +39,7 @@ const SEVERITY_CHIP: Record<string, { label: string; color: 'success' | 'warning
 };
 
 export function ContentDistributionCard() {
+    const clock = usePlayerClock();
     const theme = useTheme();
     const navigate = useNavigate();
     const dispatch = useDispatch<AppDispatch>();
@@ -135,7 +137,7 @@ export function ContentDistributionCard() {
                 {report && !run ? (
                     <Typography variant="body2" color="text.secondary">
                         Last {report.scheduleOnly ? 'schedule sent' : report.checkOnly ? 'checked' : 'sent'}{' '}
-                        {new Date(report.finishedAt).toLocaleString()}
+                        {clock.dateTime(report.finishedAt)}
                         {report.totals.bytes > 0 && ` · ${formatBytes(report.totals.bytes)}`}
                     </Typography>
                 ) : null}

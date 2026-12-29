@@ -1,16 +1,22 @@
 import React, { useMemo, useRef, useEffect, useState, useCallback } from 'react';
-import { Timeline } from 'vis-timeline/standalone';
+import { Timeline, moment } from 'vis-timeline/standalone';
 import { DataSet } from 'vis-data';
 import { format } from 'date-fns';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../store/Store';
 import {
+    getScheduleTimes,
     getStartEveryMS,
     priorityToNumber,
+    startOfDayIn,
+    zoneOffsetMinutes,
     type PlaybackLogDetail,
     type ScheduledPlaylist,
 } from '@ezplayer/ezplayer-core';
 import { formatDateStandard } from '../../util/dateUtils';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { playerWallDate } from '../../util/playerZone';
+import { formatTimeZoneShortName } from '../../util/systemTimeUtils';
 import { Card, CardContent, Typography, Chip, Stack, Tooltip, IconButton, useTheme, Theme } from '@mui/material';
 import { Box } from '../box/Box';
 import { ZoomIn, ZoomOut, FitScreen, Refresh, Preview as PreviewIcon } from '@mui/icons-material';
@@ -103,21 +109,12 @@ const PRIORITY_LABEL: Record<Priority, string> = {
 
 const toPriority = (p: string | undefined): Priority => (p === 'high' || p === 'low' ? p : 'normal');
 
-/** Parse "HH:mm[:ss]" relative to a base date, allowing extended hours (25:00 = 01:00 next day). */
-function parseExtendedTime(baseDate: Date, timeString: string): Date {
-    const [hours, minutes, seconds = 0] = timeString.split(':').map(Number);
-    const result = new Date(baseDate);
-    result.setDate(result.getDate() + Math.floor(hours / 24));
-    result.setHours(hours % 24, minutes, seconds, 0);
-    return result;
-}
-
 /** Tooltip lines comparing a scheduled start with what actually happened. */
-function timingLines(scheduledStart: Date | undefined, actualStart: Date): string {
+function timingLines(scheduledStart: Date | undefined, actualStart: Date, clock: (d: Date) => string): string {
     if (!scheduledStart) return '';
     const delayMinutes = Math.round((actualStart.getTime() - scheduledStart.getTime()) / 60000);
-    let text = `\nScheduled: ${format(scheduledStart, 'HH:mm:ss')}`;
-    text += `\nActual: ${format(actualStart, 'HH:mm:ss')}`;
+    let text = `\nScheduled: ${clock(scheduledStart)}`;
+    text += `\nActual: ${clock(actualStart)}`;
     if (delayMinutes > 0) text += `\nDelay: ${delayMinutes} minutes`;
     else if (delayMinutes < 0) text += `\nEarly: ${Math.abs(delayMinutes)} minutes`;
     else text += `\nOn Time`;
@@ -126,7 +123,8 @@ function timingLines(scheduledStart: Date | undefined, actualStart: Date): strin
 
 /**
  * Turn the simulation log into vis-timeline items (one row per schedule; repeats share a row).
- * Pure so it can be memoized on its inputs.
+ * Pure so it can be memoized on its inputs. Bars sit at instants; the times in their
+ * tooltips are read on the player's clock (`timeZone`, when it is not the browser's).
  */
 function buildTimelineData(
     data: PlaybackLogDetail[],
@@ -134,7 +132,10 @@ function buildTimelineData(
     scheduleColors: TimelineScheduleColors,
     simulationEndTime?: number,
     showScheduledMarkers: boolean = true,
+    timeZone?: string,
 ): { items: TimelineItem[]; groups: TimelineGroup[] } {
+    const clock = (d: Date) => format(playerWallDate(d.getTime(), timeZone), 'HH:mm:ss');
+    const dayText = (d: Date) => formatDateStandard(playerWallDate(d.getTime(), timeZone));
     const items: TimelineItem[] = [];
     const groups: TimelineGroup[] = [];
 
@@ -164,11 +165,8 @@ function buildTimelineData(
     const scheduledTimesOf = (id: string) => {
         const schedule = scheduleById.get(id);
         if (!schedule) return { scheduledStart: undefined, scheduledEnd: undefined };
-        const baseDate = new Date(schedule.date);
-        return {
-            scheduledStart: parseExtendedTime(baseDate, schedule.fromTime),
-            scheduledEnd: parseExtendedTime(baseDate, schedule.toTime),
-        };
+        const times = getScheduleTimes(schedule, timeZone);
+        return { scheduledStart: new Date(times.startTimeMS), scheduledEnd: new Date(times.endTimeMS) };
     };
 
     // Group events by schedule to track each schedule's lifecycle
@@ -216,11 +214,11 @@ function buildTimelineData(
             const scheduledStart = dueAt(start);
             const cutOff = status === 'Running' && !!simulationEndTime && end.getTime() === simulationEndTime;
             let title = `${scheduleName}`;
-            title += `\n${format(start, 'HH:mm:ss')} - ${status === 'Running' && !cutOff ? '(ongoing)' : format(end, 'HH:mm:ss')}`;
-            title += `\nDate: ${formatDateStandard(start)}`;
+            title += `\n${clock(start)} - ${status === 'Running' && !cutOff ? '(ongoing)' : clock(end)}`;
+            title += `\nDate: ${dayText(start)}`;
             title += suspended ? `\nStatus: Suspended (interrupted by higher priority)` : `\nStatus: ${status}`;
             if (cutOff) title += `\nCut off by simulation end time`;
-            title += timingLines(scheduledStart, start);
+            title += timingLines(scheduledStart, start, clock);
 
             let className = background ? 'schedule-background' : 'schedule-started';
             // Background schedules keep solid borders even when suspended
@@ -260,8 +258,8 @@ function buildTimelineData(
                 if (lastSuspendTime) {
                     // Show the gap while a higher-priority schedule ran
                     let title = `${scheduleName} - Interruption Period`;
-                    title += `\n${format(lastSuspendTime, 'HH:mm:ss')} - ${format(eventTime, 'HH:mm:ss')}`;
-                    title += `\nDate: ${formatDateStandard(eventTime)}`;
+                    title += `\n${clock(lastSuspendTime)} - ${clock(eventTime)}`;
+                    title += `\nDate: ${dayText(eventTime)}`;
                     title += `\nStatus: Interrupted by higher priority schedule`;
                     items.push({
                         id: `${scheduleId}-interruption-${segmentCounter++}`,
@@ -309,8 +307,8 @@ function buildTimelineData(
         if (showScheduledMarkers && scheduleStart && scheduledEnd) {
             const ran = items.some((item) => item.scheduleId === scheduleId && item.actualStart && item.actualEnd);
             let title = `${scheduleName} - ${ran ? 'Scheduled Time' : 'Scheduled Only'}`;
-            title += `\nScheduled: ${format(scheduleStart, 'HH:mm:ss')} - ${format(scheduledEnd, 'HH:mm:ss')}`;
-            title += `\nDate: ${formatDateStandard(scheduleStart)}`;
+            title += `\nScheduled: ${clock(scheduleStart)} - ${clock(scheduledEnd)}`;
+            title += `\nDate: ${dayText(scheduleStart)}`;
             if (!ran) title += `\nStatus: Never Executed`;
             items.push({
                 id: `${scheduleId}-${ran ? 'scheduled-marker' : 'scheduled-only'}`,
@@ -404,12 +402,10 @@ function itemTemplate(item?: TimelineItem): HTMLElement | string {
     return el;
 }
 
-const dayWindow = (): { start: Date; end: Date } => {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const end = new Date();
-    end.setHours(23, 59, 59, 999);
-    return { start, end };
+/** The player's today. */
+const dayWindow = (timeZone?: string): { start: Date; end: Date } => {
+    const now = Date.now();
+    return { start: new Date(startOfDayIn(now, timeZone)), end: new Date(startOfDayIn(now, timeZone, 1) - 1) };
 };
 
 const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
@@ -439,6 +435,11 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
     const [error, setError] = useState<string | null>(null);
 
     const theme = useTheme();
+    // The axis and tooltips read on the player's clock; read through a ref so the
+    // timeline, built once, follows the zone when the player reports it.
+    const timeZone = usePlayerTimeZone();
+    const timeZoneRef = useRef(timeZone);
+    timeZoneRef.current = timeZone;
     const schedules = useSelector((state: RootState) => state.schedule.scheduledPlaylists || []);
 
     const scheduleColors = useMemo<TimelineScheduleColors>(
@@ -450,8 +451,8 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
     );
 
     const timelineData = useMemo(
-        () => buildTimelineData(data, schedules, scheduleColors, simulationEndTime, showScheduledMarkers),
-        [data, schedules, scheduleColors, simulationEndTime, showScheduledMarkers],
+        () => buildTimelineData(data, schedules, scheduleColors, simulationEndTime, showScheduledMarkers, timeZone),
+        [data, schedules, scheduleColors, simulationEndTime, showScheduledMarkers, timeZone],
     );
 
     const hasData = data.length > 0;
@@ -464,8 +465,8 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
         if (simulationStartTime && simulationEndTime) {
             return { start: new Date(simulationStartTime), end: new Date(simulationEndTime) };
         }
-        return dayWindow();
-    }, [viewStartTime, viewEndTime, simulationStartTime, simulationEndTime]);
+        return dayWindow(timeZone);
+    }, [viewStartTime, viewEndTime, simulationStartTime, simulationEndTime, timeZone]);
 
     // How far the user may scroll
     const scrollBoundaries = useMemo(() => {
@@ -482,9 +483,9 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
                 maxTime: new Date(Math.max(...times) + 3600000),
             };
         }
-        const { start, end } = dayWindow();
+        const { start, end } = dayWindow(timeZone);
         return { minTime: start, maxTime: end };
-    }, [minScrollTime, maxScrollTime, simulationStartTime, simulationEndTime, data]);
+    }, [minScrollTime, maxScrollTime, simulationStartTime, simulationEndTime, data, timeZone]);
 
     const displayRangeRef = useRef(displayRange);
     const scrollBoundariesRef = useRef(scrollBoundaries);
@@ -528,6 +529,11 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
                 itemsAlwaysDraggable: false,
                 template: itemTemplate,
                 groupTemplate,
+                // Axis labels on the player's wall clock rather than the browser's.
+                moment: (date?: unknown) => {
+                    const m = date === undefined ? moment() : moment(date as Date);
+                    return m.utcOffset(zoneOffsetMinutes(m.valueOf(), timeZoneRef.current));
+                },
                 format: {
                     minorLabels: {
                         millisecond: 'HH:mm:ss.SSS',
@@ -600,6 +606,11 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
         datasets.items.add(timelineData.items);
     }, [timelineData, hasData]);
 
+    // Redraw the axis when the player's zone becomes known
+    useEffect(() => {
+        timelineRef.current?.redraw();
+    }, [timeZone, hasData]);
+
     // Apply the visible window and scroll limits
     useEffect(() => {
         const timeline = timelineRef.current;
@@ -666,6 +677,11 @@ const TimelineBySchedule: React.FC<TimelineByScheduleProps> = ({
                     >
                         <Typography variant="h5" sx={{ fontWeight: 'bold', color: 'text.primary' }}>
                             Schedule Timeline
+                            {timeZone && (
+                                <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>
+                                    player time ({formatTimeZoneShortName(new Date(), timeZone)})
+                                </Typography>
+                            )}
                         </Typography>
                         <Stack direction="row" spacing={0.5} alignItems="center">
                             {onOpenPreview && (

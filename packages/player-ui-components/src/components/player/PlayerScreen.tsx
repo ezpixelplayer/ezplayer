@@ -1,12 +1,14 @@
 import { PageHeader } from '@ezplayer/shared-ui-components';
 import { Alert, Card, CardContent, Chip, CircularProgress, Grid, Typography } from '@mui/material';
 import { Box } from '../box/Box';
-import { addDays, addHours, endOfDay, startOfDay, startOfHour } from 'date-fns';
 import React, { useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../../store/Store';
 import { SchedulePreviewSettings } from '../../types/SchedulePreviewTypes';
 import { generateSchedulePreview } from '../../util/schedulePreviewUtils';
+import { playerWallDate } from '../../util/playerZone';
+import { usePlayerTimeZone } from '../../hooks/usePlayerTimeZone';
+import { type ScheduledPlaylist, epochFromWallTime, getScheduleDay, startOfDayIn } from '@ezplayer/ezplayer-core';
 import { DEFAULT_SCHEDULE_PREVIEW_MAX_EVENTS } from '../../constants/schedulePreviewConstants';
 import GraphForSchedule from '../schedule-preview/GraphForSchedule';
 import { SchedulePreviewDialog } from '../schedule-preview/SchedulePreviewDialog';
@@ -193,18 +195,21 @@ const TimelineView = () => {
 
     // Today and tomorrow are simulated and scrollable. The timeline opens on today plus the
     // next 24 hours, rounded up to the hour so re-renders don't keep resetting the view.
-    const now = new Date();
-    const startTime = startOfDay(now).getTime();
-    const endTime = endOfDay(addDays(now, 1)).getTime();
-    const viewEndTime = Math.min(startOfHour(addHours(now, 25)).getTime(), endTime);
+    // "Today" is the player's: its wall clock decides when a day starts.
+    const timeZone = usePlayerTimeZone();
+    const now = Date.now();
+    const startTime = startOfDayIn(now, timeZone);
+    const endTime = startOfDayIn(now, timeZone, 2) - 1;
+    const HOUR = 3_600_000;
+    const viewEndTime = Math.min(Math.floor((now + 25 * HOUR) / HOUR) * HOUR, endTime);
 
     // Filter and process schedules for today and tomorrow
     const upcomingSchedules = useMemo(() => {
-        return schedules.filter((sch: { date: number; scheduleType?: string }) => {
-            const schDate = new Date(sch.date);
-            return schDate >= new Date(startTime) && schDate <= new Date(endTime);
+        return schedules.filter((sch: ScheduledPlaylist) => {
+            const dayStart = epochFromWallTime(getScheduleDay(sch, timeZone), timeZone);
+            return dayStart >= startTime && dayStart <= endTime;
         });
-    }, [schedules, startTime, endTime]);
+    }, [schedules, startTime, endTime, timeZone]);
 
     // Separate schedules into background and main
     const { backgroundSchedules, mainSchedules } = useMemo(() => {
@@ -217,14 +222,14 @@ const TimelineView = () => {
 
     const previewWindow: SchedulePreviewSettings = useMemo(
         () => ({
-            startDate: new Date(startTime),
-            endDate: new Date(endTime),
+            startDate: playerWallDate(startTime, timeZone),
+            endDate: playerWallDate(endTime, timeZone),
             startTime: '00:00',
             endTime: '23:59',
             maxEvents: DEFAULT_SCHEDULE_PREVIEW_MAX_EVENTS,
             scheduleTypeFilter: 'all',
         }),
-        [startTime, endTime],
+        [startTime, endTime, timeZone],
     );
 
     // Stale-while-revalidate so a loading flip doesn't unmount the graph.
@@ -240,9 +245,15 @@ const TimelineView = () => {
         }
 
         try {
-            const background = generateSchedulePreview(sequences, playlists, backgroundSchedules, previewWindow);
+            const background = generateSchedulePreview(
+                sequences,
+                playlists,
+                backgroundSchedules,
+                previewWindow,
+                timeZone,
+            );
 
-            const main = generateSchedulePreview(sequences, playlists, mainSchedules, previewWindow);
+            const main = generateSchedulePreview(sequences, playlists, mainSchedules, previewWindow, timeZone);
 
             const combined = {
                 background,
@@ -265,6 +276,7 @@ const TimelineView = () => {
         mainSchedules,
         upcomingSchedules.length, // or a stable identifier for the window's schedules
         previewWindow,
+        timeZone,
     ]);
 
     if (previewData) lastGoodPreviewRef.current = previewData;
