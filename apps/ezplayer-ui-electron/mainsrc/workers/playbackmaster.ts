@@ -2207,6 +2207,7 @@ const resolveFilePathFromIndex = resolveShowAssetPath;
 /** Test + Tweak: the show's tweak document, its wiring overrides and the running test pattern. */
 const testTweak = new TestTweakService({
     log: (level, msg) => (level === 'error' ? emitError(msg) : level === 'warn' ? emitWarning(msg) : emitInfo(msg)),
+    onPixelPort: (m) => !isSerialProtocol(m.controllerProtocol) && !isMatrixProtocol(m.controllerProtocol),
     onWiringChanged: () => {
         if (parsedControllerDoc)
             send({ type: 'knownControllers', controllers: deriveKnownControllers(parsedControllerDoc) });

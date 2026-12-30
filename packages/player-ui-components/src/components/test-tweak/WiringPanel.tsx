@@ -47,6 +47,8 @@ export interface WiringPanelProps {
     rewired: string[];
     /** Controllers the wiring needs more channels on than the xLights layout gives them. */
     resized?: ResizedController[];
+    /** Models that are not rewired but share a port with one that is. */
+    carried?: string[];
     onSelectModel: (name: string) => void;
     /** Go to the Controllers screen, where configuration is uploaded. */
     onOpenControllers?: () => void;
@@ -78,6 +80,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
     problems,
     rewired,
     resized = [],
+    carried = [],
     onSelectModel,
     onOpenControllers,
 }) => {
@@ -113,7 +116,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
         patch(i, {
             controller,
             port,
-            order: controller && port > 0 ? nextOrderOnPort(doc, controller, port, sr) : chunks[i].order,
+            order: controller && port > 0 ? nextOrderOnPort(doc, controller, port, sr, models) : chunks[i].order,
         });
     };
 
@@ -408,6 +411,13 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                             {resized.map((r) => `${r.controller} now ${r.channels} (was ${r.xlChannels})`).join(', ')}.
                             The player already sends the larger size, and reconfiguring sets the controller's input to
                             match. Uploading from xLights would set it back.
+                        </Alert>
+                    )}
+                    {carried.length > 0 && (
+                        <Alert severity="info" sx={{ mb: 1 }}>
+                            Also laid out again, because they share a port with a rewired model: {carried.join(', ')}.
+                            They keep their xLights place on the port (first is 10, next is 20) and move along the wire
+                            with what is put before them.
                         </Alert>
                     )}
                     {dupes.map((d, k) => (

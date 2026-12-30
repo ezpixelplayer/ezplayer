@@ -10,8 +10,10 @@ import * as path from 'path';
 import {
     effectiveTweak,
     emptyTestTweakDoc,
+    getPortSR,
     ignoredSequenceModels,
     isNeutralTweak,
+    modelSpreadsAcrossPorts,
     NEUTRAL_COLOR_TEMP_K,
     normalizeActiveTest,
     normalizeTestTweakDoc,
@@ -20,6 +22,7 @@ import {
     tweakedModelNames,
     type ActiveTest,
     type ControllerModelIntent,
+    type ModelPortChunk,
     type TestTweakDoc,
     type TestTweakSnapshot,
     type TestTweakStatus,
@@ -48,7 +51,7 @@ export type TestTweakResult = ({ ok: true } & TestTweakSnapshot) | { ok: false; 
 
 export const TEST_TWEAK_FILE = 'testtweak.json';
 
-const EMPTY_PLAN: WiringPlan = { overridden: [], strings: [], problems: [], resized: [] };
+const EMPTY_PLAN: WiringPlan = { overridden: [], carried: [], strings: [], problems: [], resized: [] };
 
 function channelsPerNode(m: XlModelChannelInfo): number {
     return m.nodeCount > 0 ? Math.max(1, Math.round(m.channelCount / m.nodeCount)) : 3;
@@ -123,7 +126,11 @@ export function adjustFromDoc(doc: TestTweakDoc): Record<string, OutputModelAdju
 }
 
 /** Where each model sits in channel space, for the wiring planner. */
-export function wiringModelsFrom(models: XlModelChannelInfo[], controllers: XlControllerInfo[]): WiringModel[] {
+export function wiringModelsFrom(
+    models: XlModelChannelInfo[],
+    controllers: XlControllerInfo[],
+    xlChunks: Map<string, ModelPortChunk[]> = xlChunksFrom(models),
+): WiringModel[] {
     return models
         .filter((m) => m.nodeCount > 0 && m.channelCount > 0)
         .map((m) => {
@@ -136,14 +143,117 @@ export function wiringModelsFrom(models: XlModelChannelInfo[], controllers: XlCo
                 m.stringStartChannels.length > 1 && m.stringStartChannels.length === m.stringNodeCounts.length
                     ? m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount
                     : false;
+            const xl = xlChunks.get(m.name);
             return {
                 name: m.name,
                 controller: carrier?.name ?? m.controllerName ?? '',
                 nodeCount: m.nodeCount,
                 channelsPerNode: cpn,
                 spans: wireSpansOf(m, perString),
+                ...(xl ? { xlChunks: xl } : {}),
             };
         });
+}
+
+/** On a controller port at all; the caller's test narrows it to pixel ports. */
+const onAPort = (m: XlModelChannelInfo) => !!m.controllerName && m.controllerPort > 0;
+
+/**
+ * Every pixel-port model's xLights wiring as chunks, so the planner can lay a
+ * model out again without the document saying anything about it.
+ *
+ * A chunk's position number is its string's place on the port in the layout
+ * (10 for the lowest start channel, 20 for the next).  The controller
+ * connection's null pixels and reversal become the chunk's own, which the
+ * player then does: a string moved or split by the plan cannot leave them to
+ * the controller.
+ */
+export function xlChunksFrom(
+    models: XlModelChannelInfo[],
+    onPixelPort: (m: XlModelChannelInfo) => boolean = onAPort,
+): Map<string, ModelPortChunk[]> {
+    interface WireString {
+        model: string;
+        key: string;
+        channel: number;
+        chunks: ModelPortChunk[];
+    }
+    const strings: WireString[] = [];
+    for (const m of models) {
+        if (!(m.nodeCount > 0 && m.channelCount > 0) || !onAPort(m) || !onPixelPort(m)) continue;
+        const cc = m.controllerConnection;
+        const holey = wireExtentOf(m).skips;
+        const perString =
+            m.stringStartChannels.length > 1 &&
+            m.stringStartChannels.length === m.stringNodeCounts.length &&
+            m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount;
+        const spans = wireSpansOf(m, perString);
+        const runsOf: XlWireRun[][] = (holey && xlWireOf(m)) || spans.map((s) => [{ nodeCount: s.nodeCount }]);
+        // A model xLights wires as one line keeps all its strings on its own port.
+        const spreads = modelSpreadsAcrossPorts(m.displayAs);
+        let node = 0;
+        runsOf.forEach((runs, i) => {
+            const at = spreads
+                ? getPortSR(
+                      i + 1,
+                      m.controllerPort,
+                      cc?.smartRemote ?? 0,
+                      cc?.srCascadeOnPort ?? false,
+                      cc?.srMaxCascade ?? 1,
+                  )
+                : { port: m.controllerPort, smartRemote: cc?.smartRemote ?? 0 };
+            let chunks: ModelPortChunk[] = [];
+            for (const r of runs) {
+                if (r.nodeCount > 0)
+                    chunks.push({
+                        nodeStart: node,
+                        nodeCount: r.nodeCount,
+                        controller: m.controllerName!,
+                        port: at.port,
+                        order: 0,
+                        ...(at.smartRemote ? { smartRemote: at.smartRemote } : {}),
+                        ...(r.nullBefore ? { nullBefore: r.nullBefore } : {}),
+                        ...(r.nullAfter ? { nullAfter: r.nullAfter } : {}),
+                    });
+                node += r.nodeCount;
+            }
+            if (!chunks.length) return;
+            if (cc?.reverse) {
+                // The far end of the string goes out first: runs in reverse, each one's black changing sides.
+                chunks = chunks.reverse().map((c) => {
+                    const { nullBefore, nullAfter, ...rest } = c;
+                    return {
+                        ...rest,
+                        ...(nullAfter ? { nullBefore: nullAfter } : {}),
+                        ...(nullBefore ? { nullAfter: nullBefore } : {}),
+                        reverse: true,
+                    };
+                });
+            }
+            const first = chunks[0];
+            const last = chunks[chunks.length - 1];
+            if (cc?.nullNodes) first.nullBefore = (first.nullBefore ?? 0) + cc.nullNodes;
+            if (cc?.endNullNodes) last.nullAfter = (last.nullAfter ?? 0) + cc.endNullNodes;
+            strings.push({
+                model: m.name,
+                key: `${m.controllerName}\u0000${at.port}\u0000${at.smartRemote}`,
+                channel: spans[i]?.channel ?? m.startChannel,
+                chunks,
+            });
+        });
+    }
+    strings.sort((a, b) => a.key.localeCompare(b.key) || a.channel - b.channel || a.model.localeCompare(b.model));
+    const out = new Map<string, ModelPortChunk[]>();
+    let key: string | undefined;
+    let place = 0;
+    for (const s of strings) {
+        place = s.key === key ? place + 1 : 1;
+        key = s.key;
+        // Runs of one string share its place; past ten of them, node order keeps them apart.
+        s.chunks.forEach((c, j) => (c.order = 10 * place + Math.min(j, 9)));
+        out.set(s.model, [...(out.get(s.model) ?? []), ...s.chunks]);
+    }
+    return out;
 }
 
 /** The channels a model's wire takes up, by string; the skipped positions of a holey Custom model included. */
@@ -282,6 +392,8 @@ export function rewriteIntentsForPlan(
 
 export interface TestTweakHooks {
     log: (level: 'info' | 'warn' | 'error', msg: string) => void;
+    /** Whether a model on a controller port is on a pixel port (not serial, not a matrix).  Every one is when absent. */
+    onPixelPort?: (m: XlModelChannelInfo) => boolean;
     /** The wiring plan changed: upload intents need rebuilding and republishing. */
     onWiringChanged: () => void;
 }
@@ -294,6 +406,7 @@ export class TestTweakService {
     private models: XlModelChannelInfo[] = [];
     private controllers: XlControllerInfo[] = [];
     private xlGroups: XlModelGroup[] = [];
+    private xlChunks = new Map<string, ModelPortChunk[]>();
     private pipeline?: PixelPipeline;
     private active?: ActiveTest;
 
@@ -338,6 +451,7 @@ export class TestTweakService {
         this.models = models;
         this.controllers = controllers;
         this.xlGroups = xlGroups;
+        this.xlChunks = xlChunksFrom(models, this.hooks.onPixelPort);
         this.replan();
     }
 
@@ -351,7 +465,7 @@ export class TestTweakService {
         this.plan = this.models.length
             ? planChunkWiring(
                   this.doc,
-                  wiringModelsFrom(this.models, this.controllers),
+                  wiringModelsFrom(this.models, this.controllers, this.xlChunks),
                   spareChannelsFrom(this.models, this.controllers),
                   this.controllers.map((c) => ({
                       name: c.name,
@@ -437,6 +551,8 @@ export class TestTweakService {
                 };
                 const xlWire = xlWireOf(m);
                 if (xlWire) info.xlWire = xlWire;
+                const xlChunks = this.xlChunks.get(m.name);
+                if (xlChunks) info.xlChunks = xlChunks;
                 const subs = this.pipeline?.subModelCount(m.name);
                 if (subs) info.subModels = subs;
                 if (cc?.smartRemote) info.smartRemote = cc.smartRemote;
@@ -473,7 +589,8 @@ export class TestTweakService {
             models: this.modelInfo(),
             controllers: this.controllerInfo(),
             problems: this.plan.problems,
-            rewired: this.plan.overridden,
+            rewired: this.plan.overridden.filter((n) => !this.plan.carried.includes(n)),
+            ...(this.plan.carried.length ? { carried: this.plan.carried } : {}),
             ...(this.plan.resized.length ? { resized: this.plan.resized } : {}),
             revision: this.revision,
         };

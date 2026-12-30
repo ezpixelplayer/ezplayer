@@ -806,6 +806,8 @@ export function mergeChunkWithNext(chunks: ModelPortChunk[], index: number): Mod
  * wire comes out as xLights has it; joining the chunks closes the gaps.
  */
 export function xlightsChunks(m: TweakModelInfo): ModelPortChunk[] {
+    // The player's own reading of the layout has the model's place on its ports, its nulls and its direction.
+    if (m.xlChunks) return m.xlChunks.map((c) => ({ ...c }));
     const strings: XlWireRun[][] = m.xlWire ?? m.stringNodeCounts.map((n) => [{ nodeCount: n }]);
     const out: ModelPortChunk[] = [];
     let node = 0;
@@ -912,15 +914,27 @@ export function portChains(doc: TestTweakDoc): PortChain[] {
     return chains;
 }
 
-/** A number that puts a new chunk at the end of a port, leaving room to insert before it later. */
-export function nextOrderOnPort(doc: TestTweakDoc, controller: string, port: number, smartRemote = 0): number {
+/**
+ * A number that puts a new chunk at the end of a port, leaving room to insert
+ * before it later.  `models` brings in the port's models that are not rewired:
+ * they are on the wire too, at the numbers their xLights place gives them.
+ */
+export function nextOrderOnPort(
+    doc: TestTweakDoc,
+    controller: string,
+    port: number,
+    smartRemote = 0,
+    models: TweakModelInfo[] = [],
+): number {
     let max = 0;
-    for (const m of Object.values(doc.models)) {
-        for (const c of m.chunks ?? []) {
+    const see = (chunks: ModelPortChunk[] | undefined) => {
+        for (const c of chunks ?? []) {
             if (!c.drop && c.controller === controller && c.port === port && (c.smartRemote ?? 0) === smartRemote)
                 max = Math.max(max, c.order);
         }
-    }
+    };
+    for (const m of Object.values(doc.models)) see(m.chunks);
+    for (const m of models) if (!doc.models[m.name]?.chunks?.length) see(m.xlChunks);
     return Math.floor(max / 10) * 10 + 10;
 }
 
@@ -968,6 +982,13 @@ export interface TweakModelInfo {
      * up to its stringNodeCounts entry.
      */
     xlWire?: XlWireRun[][];
+    /**
+     * The model's xLights wiring as chunks: its ports, its place among the
+     * models of each port (10 for the first, 20 for the next), and the null
+     * pixels and direction of its controller connection.  Absent when the
+     * model is not on a pixel port.
+     */
+    xlChunks?: ModelPortChunk[];
     /** How many submodels the model has, when it has any. */
     subModels?: number;
     /** The xLights wiring: controller name ('' when unassigned), 1-based port (0 when none), smart remote. */
@@ -1021,6 +1042,8 @@ export interface TestTweakSnapshot {
     revision: number;
     /** Controllers the wiring needs more channels on than xLights gives them; they need reconfiguring. */
     resized?: ResizedController[];
+    /** Models not rewired themselves that share a port with one that is: they move along the wire with it. */
+    carried?: string[];
     /** The show's xLights model groups, flattened. Only when asked for: the list can be long. */
     xlGroups?: XlModelGroup[];
 }
@@ -1042,6 +1065,8 @@ export interface WiringModel {
      * numbers these count the skipped positions too.
      */
     spans: { nodeStart: number; nodeCount: number; channel: number }[];
+    /** The model's xLights wiring as chunks (see TweakModelInfo.xlChunks); absent when it is not on a pixel port. */
+    xlChunks?: ModelPortChunk[];
 }
 
 /** Channels of a controller that nothing in the layout uses, absolute 1-based. */
@@ -1086,6 +1111,12 @@ export interface WiredString {
 export interface WiringPlan {
     /** Models whose wiring comes from here; every other model keeps its xLights wiring. */
     overridden: string[];
+    /**
+     * The overridden models the document says nothing about: they share a
+     * port with a rewired model, so they are laid out with it, as xLights
+     * wires them.
+     */
+    carried: string[];
     /** In channel order per controller. */
     strings: WiredString[];
     problems: ChunkProblem[];
@@ -1105,6 +1136,11 @@ export interface WiringPlan {
  * assigned to that controller are laid into the pool port by port, in wire
  * order.  So on each port, ascending start channel is ascending `order`,
  * which is the order controllers chain strings in.
+ *
+ * A port is laid out whole.  A model that shares a port with a rewired one is
+ * carried along (`carried`): it joins the plan with its xLights wiring
+ * (`xlChunks`), so what is added before it on the wire moves it down the
+ * channels too, and the port's strings stay in wire order by channel.
  *
  * Zeroed/nulled pixels are positions like any other: the player sends them, so they
  * take channels from the pool.  Dropped nodes take none.  `spare`, the
@@ -1139,8 +1175,26 @@ export function planChunkWiring(
 
     // Dropping a model returns its channels to their original use, which can shrink a pool; repeat until stable.
     for (;;) {
+        // Everything else on a port that has a rewired chunk, and on the ports those models reach.
+        const key = (c: ModelPortChunk) => `${c.controller}\u0000${c.port}\u0000${c.smartRemote ?? 0}`;
+        const onPort = (c: ModelPortChunk) => !c.drop && !!c.controller && c.port > 0;
+        const ports = new Set<string>();
+        for (const name of candidates) for (const c of doc.models[name].chunks!) if (onPort(c)) ports.add(key(c));
+        const carried = new Set<string>();
+        for (let grew = true; grew;) {
+            grew = false;
+            for (const m of models) {
+                if (candidates.has(m.name) || carried.has(m.name)) continue;
+                if (!m.xlChunks?.some((c) => onPort(c) && ports.has(key(c)))) continue;
+                carried.add(m.name);
+                for (const c of m.xlChunks) if (onPort(c)) ports.add(key(c));
+                grew = true;
+            }
+        }
+        const planned = [...candidates, ...carried].sort();
+
         const pools = new Map<string, { channel: number; count: number }[]>();
-        for (const name of [...candidates].sort()) {
+        for (const name of planned) {
             const m = byName.get(name)!;
             const pool = pools.get(m.controller) ?? [];
             for (const s of m.spans) pool.push({ channel: s.channel, count: s.nodeCount * m.channelsPerNode });
@@ -1155,7 +1209,9 @@ export function planChunkWiring(
 
         const subset: TestTweakDoc = {
             ...doc,
-            models: Object.fromEntries(Object.entries(doc.models).filter(([n]) => candidates.has(n))),
+            models: Object.fromEntries(
+                planned.map((n) => [n, candidates.has(n) ? doc.models[n] : { chunks: byName.get(n)!.xlChunks }]),
+            ),
         };
         const strings: WiredString[] = [];
         const failed = new Map<string, string>();
@@ -1224,7 +1280,15 @@ export function planChunkWiring(
                     return { controller, channels: end - r.startChannel, xlChannels: r.channels };
                 })
                 .sort((a, b) => a.controller.localeCompare(b.controller));
-            return { overridden: [...candidates].sort(), strings, problems, resized };
+            return { overridden: planned, carried: [...carried].sort(), strings, problems, resized };
+        }
+        // A carried model that cannot be placed takes the rewired models on that controller down with it.
+        for (const [name, controller] of [...failed]) {
+            if (!carried.has(name)) continue;
+            failed.delete(name);
+            for (const c of candidates)
+                if (doc.models[c].chunks!.some((k) => onPort(k) && k.controller === controller))
+                    failed.set(c, controller);
         }
         for (const [name, controller] of failed) {
             problems.push({

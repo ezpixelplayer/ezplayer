@@ -7,6 +7,7 @@ import {
     spareChannelsFrom,
     wireExtentOf,
     wiringModelsFrom,
+    xlChunksFrom,
     xlWireOf,
 } from './testtweak';
 
@@ -185,6 +186,41 @@ describe('wiringModelsFrom', () => {
     });
 });
 
+describe('xlChunksFrom', () => {
+    it("numbers each model by its place on its port, and takes over the connection's nulls and reversal", () => {
+        const models = [
+            // Second on port 1 by channel, though first by name.
+            model({ name: 'A', startChannel: 301, nodeCount: 50, controllerConnection: { nullNodes: 2, endNullNodes: 1, reverse: true } }),
+            model({ name: 'B', startChannel: 1, nodeCount: 100 }),
+            model({ name: 'P2', startChannel: 451, nodeCount: 10, controllerPort: 2 }),
+            // Two strings of a model that spreads: ports 2 and 3.
+            model({
+                name: 'T',
+                displayAs: 'Tree 360',
+                startChannel: 481,
+                nodeCount: 20,
+                controllerPort: 2,
+                numPhysicalStrings: 2,
+                stringNodeCounts: [10, 10],
+                stringStartChannels: [481, 511],
+            }),
+            model({ name: 'Serial', startChannel: 541, nodeCount: 4, controllerProtocol: 'dmx' }),
+            model({ name: 'Loose', startChannel: 553, nodeCount: 4, controllerName: '' }),
+        ];
+        const xl = xlChunksFrom(models, (m) => m.controllerProtocol !== 'dmx');
+        expect([...xl.keys()].sort()).toEqual(['A', 'B', 'P2', 'T']);
+        expect(xl.get('B')).toEqual([{ nodeStart: 0, nodeCount: 100, controller: 'C1', port: 1, order: 10 }]);
+        expect(xl.get('A')).toEqual([
+            { nodeStart: 0, nodeCount: 50, controller: 'C1', port: 1, order: 20, nullBefore: 2, nullAfter: 1, reverse: true },
+        ]);
+        expect(xl.get('P2')![0]).toMatchObject({ port: 2, order: 10 });
+        expect(xl.get('T')!.map((c) => [c.nodeStart, c.nodeCount, c.port, c.order])).toEqual([
+            [0, 10, 2, 20],
+            [10, 10, 3, 10],
+        ]);
+    });
+});
+
 describe('rewriteIntentsForPlan', () => {
     const models = [model({ name: 'A', startChannel: 1, nodeCount: 100 }), model({ name: 'B', startChannel: 301, nodeCount: 50 })];
 
@@ -230,6 +266,44 @@ describe('rewriteIntentsForPlan', () => {
         ]);
         // B is untouched.
         expect(c1[0]).toEqual(baseIntent(models[1]));
+    });
+
+    it('moves the next model on the port down when a black pixel is added after the first', () => {
+        // Two 49-pixel matrices on port 2 and a model on port 3, the controller full.
+        const full = [{ name: 'K', startChannel: 1, maxChannels: 444 }] as XlControllerInfo[];
+        const mats = [
+            model({ name: 'M1', startChannel: 1, nodeCount: 49, controllerName: 'K', controllerPort: 2 }),
+            model({ name: 'M2', startChannel: 148, nodeCount: 49, controllerName: 'K', controllerPort: 2 }),
+            model({ name: 'N', startChannel: 295, nodeCount: 50, controllerName: 'K', controllerPort: 3 }),
+        ];
+        const doc: TestTweakDoc = {
+            ...emptyTestTweakDoc(),
+            models: { M1: { chunks: [{ nodeStart: 0, nodeCount: 49, controller: 'K', port: 2, order: 10, nullAfter: 1 }] } },
+        };
+        const plan = planChunkWiring(
+            doc,
+            wiringModelsFrom(mats, full),
+            spareChannelsFrom(mats, full),
+            full.map((c) => ({ name: c.name, startChannel: c.startChannel, channels: c.maxChannels })),
+        );
+        expect(plan.problems).toEqual([]);
+        expect(plan.carried).toEqual(['M2']);
+        expect(plan.resized).toEqual([{ controller: 'K', channels: 447, xlChannels: 444 }]);
+        const by = new Map<string, ControllerModelIntent[]>([['K', mats.map(baseIntent)]]);
+        rewriteIntentsForPlan(by, plan, mats, baseIntent);
+        const port2 = by
+            .get('K')!
+            .filter((i) => i.controllerPort === 2)
+            .sort((a, b) => a.startChannel - b.startChannel);
+        // By start channel, which is how a port's strings are ordered: M1, the black pixel, M2.
+        expect(port2.map((i) => [i.name, i.startChannel, i.nodeCount])).toEqual([
+            ['M1', 1, 49],
+            ['M1', 148, 1],
+            ['M2', 151, 48],
+            ['M2', 445, 1],
+        ]);
+        // The model on the other port stays as xLights has it.
+        expect(by.get('K')!.find((i) => i.name === 'N')).toEqual(baseIntent(mats[2]));
     });
 
     it('does nothing without overrides', () => {
