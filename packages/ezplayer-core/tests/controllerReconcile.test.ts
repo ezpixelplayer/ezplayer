@@ -8,6 +8,7 @@ import {
     portDriftSeverity,
     reconcileInputs,
     dropUnusedTrailingOutputs,
+    growOutputs,
     overlayHealth,
     healthNeedsAttention,
     applyOverrides,
@@ -441,6 +442,37 @@ describe('how much a drift matters', () => {
         // A row built by hand (a test, an older payload) falls back to the kind.
         expect(hasPortDrift([{ drift: 'count' }])).toBe(true);
         expect(hasPortDrift([{ drift: 'unexpected' }])).toBe(false);
+    });
+});
+
+describe('growOutputs', () => {
+    it('lengthens a DDP block', () => {
+        const ddp = [{ type: 'ddp', universe: 1, startChannel: 101, channels: 450, keepChannelNumbers: true }];
+        expect(growOutputs(ddp, 600)).toEqual([{ ...ddp[0], channels: 600 }]);
+    });
+
+    it('adds universes numbered on from the last, of its size', () => {
+        const e131 = [
+            { type: 'e131', universe: 10, startChannel: 1, channels: 510 },
+            { type: 'e131', universe: 11, startChannel: 511, channels: 510 },
+        ];
+        expect(growOutputs(e131, 1021)).toEqual([
+            ...e131,
+            { type: 'e131', universe: 12, startChannel: 1021, channels: 510 },
+        ]);
+        expect(growOutputs(e131, 2040)?.map((o) => [o.universe, o.startChannel])).toEqual([
+            [10, 1],
+            [11, 511],
+            [12, 1021],
+            [13, 1531],
+        ]);
+    });
+
+    it('leaves outputs that already hold the channels', () => {
+        const ddp = [{ type: 'ddp', startChannel: 1, channels: 450 }];
+        expect(growOutputs(ddp, 450)).toBe(ddp);
+        expect(growOutputs(ddp, 0)).toBe(ddp);
+        expect(growOutputs(undefined, 100)).toBeUndefined();
     });
 });
 

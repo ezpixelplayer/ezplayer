@@ -44,6 +44,7 @@ import type {
 import {
     AudioChunkRingBuffer,
     dropUnusedTrailingOutputs,
+    growOutputs,
     getActiveViewerControlSchedule,
     getScheduleTimes,
     getSeqTimesMS,
@@ -2230,6 +2231,7 @@ function deriveKnownControllers(parsed: ControllersAndModelChannels): KnownContr
             serialIntent.get(c.name),
             matrixIntent.panels.get(c.name),
             matrixIntent.virtuals.get(c.name),
+            testTweak.resizedChannels(c.name),
         ),
     );
 }
@@ -2568,7 +2570,10 @@ function xlControllerToKnown(
     serialPorts?: ControllerSerialPortIntent[],
     panelMatrices?: ControllerPanelMatrixIntent[],
     virtualMatrices?: ControllerVirtualMatrixIntent[],
+    /** Channels the player's wiring needs on the controller, when more than the layout gives it. */
+    resizedChannels?: number,
 ): KnownController {
+    const grown = resizedChannels !== undefined && resizedChannels > c.maxChannels;
     // The controller Description may carry our [MFT:<ms>] min-frame-time tag.
     const mft = new ExplicitControllerDesc(c.description ?? '').minFrameTime;
     const maxFps = mft > 0 ? Math.round(1000 / mft) : undefined;
@@ -2598,13 +2603,14 @@ function xlControllerToKnown(
         suppressDuplicates: c.suppressDuplicates,
         forceLocalIP: c.forceLocalIP || undefined,
         startChannel: c.startChannel,
-        channelCount: c.maxChannels,
+        channelCount: grown ? resizedChannels : c.maxChannels,
+        ...(grown ? { xlChannelCount: c.maxChannels } : {}),
         ports: ports && ports.length ? ports : undefined,
         modelIntents: modelIntents && modelIntents.length ? modelIntents : undefined,
         serialPorts: serialPorts && serialPorts.length ? serialPorts : undefined,
         panelMatrices: panelMatrices && panelMatrices.length ? panelMatrices : undefined,
         virtualMatrices: virtualMatrices && virtualMatrices.length ? virtualMatrices : undefined,
-        outputs: dropUnusedTrailingOutputs(xlControllerOutputs(c), [
+        outputs: dropUnusedTrailingOutputs(growOutputs(xlControllerOutputs(c), resizedChannels ?? 0), [
             ...(modelIntents ?? []),
             ...(serialPorts ?? []),
             ...(panelMatrices ?? []),

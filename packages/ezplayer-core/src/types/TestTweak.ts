@@ -1019,6 +1019,8 @@ export interface TestTweakSnapshot {
     rewired: string[];
     /** Bumps whenever the document changes, so a client can tell its own save from someone else's. */
     revision: number;
+    /** Controllers the wiring needs more channels on than xLights gives them; they need reconfiguring. */
+    resized?: ResizedController[];
     /** The show's xLights model groups, flattened. Only when asked for: the list can be long. */
     xlGroups?: XlModelGroup[];
 }
@@ -1045,6 +1047,23 @@ export interface WiringModel {
 /** Channels of a controller that nothing in the layout uses, absolute 1-based. */
 export type SpareChannels = Record<string, { channel: number; count: number }[]>;
 
+/** A controller's channel range in the xLights layout. */
+export interface WiringController {
+    name: string;
+    /** Absolute 1-based. */
+    startChannel: number;
+    channels: number;
+}
+
+/** A controller the plan needs more channels on than the xLights layout gives it. */
+export interface ResizedController {
+    controller: string;
+    /** Channels the controller now takes in, from its own first one. */
+    channels: number;
+    /** What the xLights layout gives it. */
+    xlChannels: number;
+}
+
 /** A chunk (or the part of one that fits a free block) with the channels it was given. */
 export interface WiredString {
     model: string;
@@ -1070,6 +1089,12 @@ export interface WiringPlan {
     /** In channel order per controller. */
     strings: WiredString[];
     problems: ChunkProblem[];
+    /**
+     * Controllers whose strings run past the end of their xLights range.  Their
+     * input (channel count, universes) is the plan's from here on, and they
+     * need configuring to match.
+     */
+    resized: ResizedController[];
 }
 
 /**
@@ -1083,12 +1108,24 @@ export interface WiringPlan {
  *
  * Zeroed/nulled pixels are positions like any other: the player sends them, so they
  * take channels from the pool.  Dropped nodes take none.  `spare`, the
- * channels of each controller that nothing uses, joins the pool.  A chunk
- * that lands on a controller with no room left is reported and its model
- * keeps the xLights wiring.
+ * channels of each controller that nothing uses, joins the pool.
+ *
+ * When a controller's pool runs out the controller grows: the rest go on the
+ * channels after its last, and the plan says how many it now needs
+ * (`resized`).  Those numbers are the controller's own, counted from its first
+ * channel; that the layout has another controller there does not matter, each
+ * being sent its own data.  Only a chunk on a controller the layout does not
+ * have (`controllers`) cannot be placed: it is reported and its model keeps
+ * the xLights wiring.
  */
-export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[], spare: SpareChannels = {}): WiringPlan {
+export function planChunkWiring(
+    doc: TestTweakDoc,
+    models: WiringModel[],
+    spare: SpareChannels = {},
+    controllers: WiringController[] = [],
+): WiringPlan {
     const problems: ChunkProblem[] = [];
+    const ranges = new Map(controllers.map((c) => [c.name, c]));
     const byName = new Map(models.map((m) => [m.name, m]));
     let candidates = new Set<string>();
     for (const [name, mt] of Object.entries(doc.models)) {
@@ -1121,9 +1158,12 @@ export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[], spare:
             models: Object.fromEntries(Object.entries(doc.models).filter(([n]) => candidates.has(n))),
         };
         const strings: WiredString[] = [];
-        const failed = new Set<string>();
+        const failed = new Map<string, string>();
+        // The channel after each grown controller's last.
+        const ends = new Map<string, number>();
         for (const chain of portChains(subset)) {
             const pool = pools.get(chain.controller) ?? [];
+            const range = ranges.get(chain.controller);
             for (const e of chain.entries) {
                 const m = byName.get(e.model)!;
                 const cpn = m.channelsPerNode;
@@ -1134,9 +1174,16 @@ export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[], spare:
                 while (before + left + after > 0) {
                     // Skip blocks too small for even one position.
                     while (pool.length && pool[0].count < cpn) pool.shift();
+                    if (!pool.length && range) {
+                        // Out of room: the controller takes what is left of the chunk on new channels at its end.
+                        const at = ends.get(range.name) ?? range.startChannel + range.channels;
+                        const count = (before + left + after) * cpn;
+                        pool.push({ channel: at, count });
+                        ends.set(range.name, at + count);
+                    }
                     const block = pool[0];
                     if (!block) {
-                        failed.add(e.model);
+                        failed.set(e.model, chain.controller);
                         break;
                     }
                     let room = Math.floor(block.count / cpn);
@@ -1171,14 +1218,18 @@ export function planChunkWiring(doc: TestTweakDoc, models: WiringModel[], spare:
         }
         if (!failed.size) {
             strings.sort((a, b) => a.controller.localeCompare(b.controller) || a.channel - b.channel);
-            return { overridden: [...candidates].sort(), strings, problems };
+            const resized = [...ends]
+                .map(([controller, end]) => {
+                    const r = ranges.get(controller)!;
+                    return { controller, channels: end - r.startChannel, xlChannels: r.channels };
+                })
+                .sort((a, b) => a.controller.localeCompare(b.controller));
+            return { overridden: [...candidates].sort(), strings, problems, resized };
         }
-        for (const name of failed) {
+        for (const [name, controller] of failed) {
             problems.push({
                 model: name,
-                message:
-                    'its controller has no channels left for it (black pixels take channels too); ' +
-                    'it keeps the xLights wiring. Give the controller more channels in xLights.',
+                message: `"${controller}" is not a controller of this layout; it keeps the xLights wiring.`,
             });
         }
         candidates = new Set([...candidates].filter((n) => !failed.has(n)));

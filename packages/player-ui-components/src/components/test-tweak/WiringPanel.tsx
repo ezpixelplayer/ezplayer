@@ -28,6 +28,7 @@ import {
     splitIntoStrings,
     validateChunks,
     type ChunkProblem,
+    type ResizedController,
     type ModelPortChunk,
     type TestTweakDoc,
     type TweakControllerInfo,
@@ -44,6 +45,8 @@ export interface WiringPanelProps {
     problems: ChunkProblem[];
     /** Models whose wiring currently comes from here. */
     rewired: string[];
+    /** Controllers the wiring needs more channels on than the xLights layout gives them. */
+    resized?: ResizedController[];
     onSelectModel: (name: string) => void;
     /** Go to the Controllers screen, where configuration is uploaded. */
     onOpenControllers?: () => void;
@@ -74,6 +77,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
     selectedModels,
     problems,
     rewired,
+    resized = [],
     onSelectModel,
     onOpenControllers,
 }) => {
@@ -127,11 +131,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                 Models you do not touch keep their xLights wiring.
             </Typography>
 
-            {!model && (
-                <Alert severity="info">
-                    Pick a model above to edit its wiring.
-                </Alert>
-            )}
+            {!model && <Alert severity="info">Pick a model above to edit its wiring.</Alert>}
 
             {model && !model.pixel && (
                 <Alert severity="info">{model.name} is not a pixel model; its wiring is not edited here.</Alert>
@@ -402,6 +402,14 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                         The player's data already follows these overrides. The controllers do not until they are
                         reconfigured, which you do from the Controllers screen; its port map shows the same wiring.
                     </Typography>
+                    {resized.length > 0 && (
+                        <Alert severity="info" sx={{ mb: 1 }}>
+                            This wiring puts more channels on a controller than xLights sized it for:{' '}
+                            {resized.map((r) => `${r.controller} now ${r.channels} (was ${r.xlChannels})`).join(', ')}.
+                            The player already sends the larger size, and reconfiguring sets the controller's input to
+                            match. Uploading from xLights would set it back.
+                        </Alert>
+                    )}
                     {dupes.map((d, k) => (
                         <Alert key={k} severity="info" sx={{ mb: 1 }}>
                             {d.controller} port {d.port}: {d.models.join(' and ')} share position {d.order}; they go out

@@ -87,6 +87,7 @@ export const WiringDialog: React.FC<WiringDialogProps> = ({
                     selectedModels={name ? [name] : []}
                     problems={snapshot?.problems ?? []}
                     rewired={snapshot?.rewired ?? []}
+                    resized={snapshot?.resized}
                     onSelectModel={setName}
                     onOpenControllers={onOpenControllers}
                 />

@@ -798,6 +798,12 @@ export interface KnownController {
     /** Absolute 1-based channel span. */
     startChannel?: number;
     channelCount?: number;
+    /**
+     * Set when the player's wiring puts more channels on the controller than
+     * the xLights layout gives it: the layout's count, `channelCount` and
+     * `outputs` being the larger ones the controller now needs.
+     */
+    xlChannelCount?: number;
     /** xLights intent: which model(s)/pixels should plug into each physical port */
     ports?: ControllerPortIntent[];
     /** xLights intent for the controller's serial ports */

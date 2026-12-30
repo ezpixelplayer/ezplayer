@@ -776,6 +776,38 @@ export function dropUnusedTrailingOutputs(
 }
 
 /**
+ * The outputs made to take in `channels` channels, when that is more than they
+ * do: what a controller's input becomes when the player's wiring puts more on
+ * it than the xLights layout sized it for.
+ *
+ * A universe protocol gets more universes, numbered on from its last and of
+ * that one's size, which is where the player's sender puts data past the last
+ * universe it was given.  Anything else (DDP) is one block that gets longer.
+ */
+export function growOutputs(
+    outputs: ControllerOutputIntent[] | undefined,
+    channels: number,
+): ControllerOutputIntent[] | undefined {
+    if (!outputs?.length) return outputs;
+    let total = outputs.reduce((n, o) => n + o.channels, 0);
+    if (channels <= total) return outputs;
+    const last = outputs[outputs.length - 1];
+    const proto = last.type.toLowerCase();
+    if ((proto !== 'e131' && proto !== 'artnet') || last.universe === undefined || last.channels <= 0) {
+        return [...outputs.slice(0, -1), { ...last, channels: last.channels + channels - total }];
+    }
+    const grown = [...outputs];
+    let universe = last.universe;
+    let at = last.startChannel + last.channels;
+    while (total < channels) {
+        grown.push({ ...last, universe: ++universe, startChannel: at });
+        at += last.channels;
+        total += last.channels;
+    }
+    return grown;
+}
+
+/**
  * Compare the xLights output/universe intent against the device's actual
  * data-input config. Deliberately tolerant — it only flags what it can
  * positively contradict, so an unreported field never alarms:

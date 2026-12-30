@@ -439,6 +439,62 @@ describe('planChunkWiring', () => {
             { ...piece, nodeStart: 0, nodeCount: 1, channel: 201, nullAfter: 2 },
         ]);
     });
+
+    const controllers = [
+        { name: 'C1', startChannel: 1, channels: 450 },
+        { name: 'C2', startChannel: 1001, channels: 150 },
+    ];
+
+    it('grows a controller that has no room left, past its last channel', () => {
+        const doc = docOf({ A: { chunks: [{ ...chunk(0, 100, 1, 10), nullAfter: 1 }] } });
+        const plan = planChunkWiring(doc, models, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.overridden).toEqual(['A']);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel, s.nullAfter ?? 0])).toEqual([
+            [0, 100, 1, 0],
+            // The black pixel alone, on the first channels after the controller's own.
+            [100, 0, 451, 1],
+        ]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 453, xlChannels: 450 }]);
+    });
+
+    it('grows the controller a model moves to, and uses spare channels first', () => {
+        // X leaves C2 for C1, which has nothing free: its 150 channels go after C1's 450.
+        const doc = docOf({ X: { chunks: [chunk(0, 50, 3, 10)] } });
+        const plan = planChunkWiring(doc, models, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.strings.map((s) => [s.controller, s.port, s.nodeCount, s.channel])).toEqual([['C1', 3, 50, 451]]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 600, xlChannels: 450 }]);
+
+        // With 30 channels spare the first ten nodes go there and the rest past the end.
+        const some = planChunkWiring(doc, models, { C1: [{ channel: 401, count: 30 }] }, [
+            { name: 'C1', startChannel: 1, channels: 450 },
+        ]);
+        expect(some.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel])).toEqual([
+            [0, 10, 401],
+            [10, 40, 451],
+        ]);
+        expect(some.resized).toEqual([{ controller: 'C1', channels: 570, xlChannels: 450 }]);
+    });
+
+    it('sizes nothing when the pool is enough', () => {
+        const plan = planChunkWiring(
+            docOf({ A: { chunks: [chunk(0, 60, 1, 10), chunk(60, 40, 2, 10)] } }),
+            models,
+            {},
+            controllers,
+        );
+        expect(plan.resized).toEqual([]);
+    });
+
+    it('reports a chunk on a controller the layout does not have', () => {
+        const doc = docOf({ A: { chunks: [{ ...chunk(0, 100, 1, 10), controller: 'Gone' }] } });
+        const plan = planChunkWiring(doc, models, {}, controllers);
+        expect(plan.overridden).toEqual([]);
+        expect(plan.problems).toEqual([
+            { model: 'A', message: '"Gone" is not a controller of this layout; it keeps the xLights wiring.' },
+        ]);
+    });
 });
 
 describe('profiles from what xLights has', () => {

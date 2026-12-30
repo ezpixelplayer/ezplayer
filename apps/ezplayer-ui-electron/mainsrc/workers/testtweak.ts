@@ -48,7 +48,7 @@ export type TestTweakResult = ({ ok: true } & TestTweakSnapshot) | { ok: false; 
 
 export const TEST_TWEAK_FILE = 'testtweak.json';
 
-const EMPTY_PLAN: WiringPlan = { overridden: [], strings: [], problems: [] };
+const EMPTY_PLAN: WiringPlan = { overridden: [], strings: [], problems: [], resized: [] };
 
 function channelsPerNode(m: XlModelChannelInfo): number {
     return m.nodeCount > 0 ? Math.max(1, Math.round(m.channelCount / m.nodeCount)) : 3;
@@ -353,9 +353,19 @@ export class TestTweakService {
                   this.doc,
                   wiringModelsFrom(this.models, this.controllers),
                   spareChannelsFrom(this.models, this.controllers),
+                  this.controllers.map((c) => ({
+                      name: c.name,
+                      startChannel: c.startChannel,
+                      channels: c.maxChannels,
+                  })),
               )
             : EMPTY_PLAN;
         return before !== JSON.stringify([this.plan.overridden, this.plan.strings]);
+    }
+
+    /** Channels a controller needs when the wiring puts more on it than the xLights layout gives it. */
+    resizedChannels(controller: string): number | undefined {
+        return this.plan.resized.find((r) => r.controller === controller)?.channels;
     }
 
     /** Hook for the intent builders: apply the current plan to a controller-name map of intents. */
@@ -464,6 +474,7 @@ export class TestTweakService {
             controllers: this.controllerInfo(),
             problems: this.plan.problems,
             rewired: this.plan.overridden,
+            ...(this.plan.resized.length ? { resized: this.plan.resized } : {}),
             revision: this.revision,
         };
     }
