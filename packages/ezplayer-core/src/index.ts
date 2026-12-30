@@ -552,3 +552,15 @@ export type {
     WiringModel,
     WiringPlan,
 } from './types/TestTweak';
+
+export {
+    layoutControllerChannels,
+    portProtocolKind,
+    roundToUniverses,
+} from './util/controllerChannelLayout';
+export type {
+    ControllerLayout,
+    ControllerLayoutOptions,
+    PortModel,
+    PortProtocolKind,
+} from './util/controllerChannelLayout';
