@@ -10,8 +10,10 @@ import * as path from 'path';
 import {
     effectiveTweak,
     emptyTestTweakDoc,
+    getPortSR,
     ignoredSequenceModels,
     isNeutralTweak,
+    modelSpreadsAcrossPorts,
     NEUTRAL_COLOR_TEMP_K,
     normalizeActiveTest,
     normalizeTestTweakDoc,
@@ -20,6 +22,7 @@ import {
     tweakedModelNames,
     type ActiveTest,
     type ControllerModelIntent,
+    type ModelPortChunk,
     type TestTweakDoc,
     type TestTweakSnapshot,
     type TestTweakStatus,
@@ -31,9 +34,9 @@ import {
     type XlWireRun,
     type XlModelGroup,
 } from '@ezplayer/ezplayer-core';
-import { colorTemperatureScale, type OutputModelAdjust } from '@ezplayer/epp';
+import { colorTemperatureScale, type ControllerSideSettings, type OutputModelAdjust } from '@ezplayer/epp';
 import type { XlControllerInfo, XlModelChannelInfo } from 'xllayoutcalcs';
-import type { PixelPipeline } from './pixelpipeline';
+import type { PixelPipeline, WiredRun } from './pixelpipeline';
 
 export type TestTweakCommand =
     /** `xlGroups` adds the show's xLights model groups to the answer. */
@@ -48,7 +51,7 @@ export type TestTweakResult = ({ ok: true } & TestTweakSnapshot) | { ok: false; 
 
 export const TEST_TWEAK_FILE = 'testtweak.json';
 
-const EMPTY_PLAN: WiringPlan = { overridden: [], strings: [], problems: [] };
+const EMPTY_PLAN: WiringPlan = { overridden: [], carried: [], strings: [], problems: [], resized: [] };
 
 function channelsPerNode(m: XlModelChannelInfo): number {
     return m.nodeCount > 0 ? Math.max(1, Math.round(m.channelCount / m.nodeCount)) : 3;
@@ -123,7 +126,11 @@ export function adjustFromDoc(doc: TestTweakDoc): Record<string, OutputModelAdju
 }
 
 /** Where each model sits in channel space, for the wiring planner. */
-export function wiringModelsFrom(models: XlModelChannelInfo[], controllers: XlControllerInfo[]): WiringModel[] {
+export function wiringModelsFrom(
+    models: XlModelChannelInfo[],
+    controllers: XlControllerInfo[],
+    xlChunks: Map<string, ModelPortChunk[]> = xlChunksFrom(models),
+): WiringModel[] {
     return models
         .filter((m) => m.nodeCount > 0 && m.channelCount > 0)
         .map((m) => {
@@ -136,14 +143,241 @@ export function wiringModelsFrom(models: XlModelChannelInfo[], controllers: XlCo
                 m.stringStartChannels.length > 1 && m.stringStartChannels.length === m.stringNodeCounts.length
                     ? m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount
                     : false;
+            const xl = xlChunks.get(m.name);
             return {
                 name: m.name,
                 controller: carrier?.name ?? m.controllerName ?? '',
                 nodeCount: m.nodeCount,
                 channelsPerNode: cpn,
                 spans: wireSpansOf(m, perString),
+                ...(xl ? { xlChunks: xl } : {}),
+                ...(groupCountOf(m) > 1 ? { groupCount: groupCountOf(m) } : {}),
             };
         });
+}
+
+/** On a controller port at all; the caller's test narrows it to pixel ports. */
+const onAPort = (m: XlModelChannelInfo) => !!m.controllerName && m.controllerPort > 0;
+
+/**
+ * Every pixel-port model's xLights wiring as chunks, so the planner can lay a
+ * model out again without the document saying anything about it.
+ *
+ * A chunk's position number is its string's place on the port in the layout
+ * (10 for the lowest start channel, 20 for the next).  The controller
+ * connection's null pixels and reversal become the chunk's own, which the
+ * player then does: a string moved or split by the plan cannot leave them to
+ * the controller.  So do its zig-zag, as chunks that run backwards, and its
+ * grouping: a skipped position of a grouped model is as many black pixels as
+ * a node is lit ones.
+ */
+export function xlChunksFrom(
+    models: XlModelChannelInfo[],
+    onPixelPort: (m: XlModelChannelInfo) => boolean = onAPort,
+): Map<string, ModelPortChunk[]> {
+    interface WireString {
+        model: string;
+        key: string;
+        channel: number;
+        chunks: ModelPortChunk[];
+    }
+    const strings: WireString[] = [];
+    for (const m of models) {
+        if (!(m.nodeCount > 0 && m.channelCount > 0) || !onAPort(m) || !onPixelPort(m)) continue;
+        const cc = m.controllerConnection;
+        const holey = wireExtentOf(m).skips;
+        const perString =
+            m.stringStartChannels.length > 1 &&
+            m.stringStartChannels.length === m.stringNodeCounts.length &&
+            m.stringNodeCounts.reduce((a, n) => a + n, 0) === m.nodeCount;
+        const spans = wireSpansOf(m, perString);
+        const runsOf: XlWireRun[][] = (holey && xlWireOf(m)) || spans.map((s) => [{ nodeCount: s.nodeCount }]);
+        // A model xLights wires as one line keeps all its strings on its own port, as one string to the controller.
+        const spreads = modelSpreadsAcrossPorts(m.displayAs);
+        const wires = spreads ? runsOf : [runsOf.flat()];
+        const group = groupCountOf(m);
+        // Zig-zag folds are counted in pixels; one that cuts a node's repeats in two is left alone.
+        const fold = cc?.zigZag && cc.zigZag > 1 && cc.zigZag % group === 0 ? cc.zigZag / group : 0;
+        let node = 0;
+        wires.forEach((runs, i) => {
+            const at = spreads
+                ? getPortSR(
+                      i + 1,
+                      m.controllerPort,
+                      cc?.smartRemote ?? 0,
+                      cc?.srCascadeOnPort ?? false,
+                      cc?.srMaxCascade ?? 1,
+                  )
+                : { port: m.controllerPort, smartRemote: cc?.smartRemote ?? 0 };
+            // The string as positions on the wire: runs of nodes, and the positions between them that have none.
+            let wire: WireItem[] = [];
+            for (const r of runs) {
+                if (r.nullBefore) wire.push({ count: r.nullBefore });
+                if (r.nodeCount > 0) wire.push({ node, count: r.nodeCount });
+                if (r.nullAfter) wire.push({ count: r.nullAfter });
+                node += r.nodeCount;
+            }
+            // As a controller does them: the folds first, then the whole string turned round.
+            if (fold) wire = zigZagWire(wire, fold);
+            if (cc?.reverse) wire = reverseWire(wire);
+            const chunks: ModelPortChunk[] = [];
+            let lead = 0;
+            for (const w of joinWire(wire)) {
+                if (w.node === undefined) {
+                    // A node position repeats like any other, so a skipped one is that many black pixels.
+                    const black = w.count * group;
+                    const prev = chunks[chunks.length - 1];
+                    if (prev) prev.nullAfter = (prev.nullAfter ?? 0) + black;
+                    else lead += black;
+                    continue;
+                }
+                chunks.push({
+                    nodeStart: w.node,
+                    nodeCount: w.count,
+                    controller: m.controllerName!,
+                    port: at.port,
+                    order: 0,
+                    ...(at.smartRemote ? { smartRemote: at.smartRemote } : {}),
+                    ...(lead ? { nullBefore: lead } : {}),
+                    ...(w.reverse ? { reverse: true } : {}),
+                });
+                lead = 0;
+            }
+            if (!chunks.length) return;
+            const first = chunks[0];
+            const last = chunks[chunks.length - 1];
+            if (cc?.nullNodes) first.nullBefore = (first.nullBefore ?? 0) + cc.nullNodes;
+            if (cc?.endNullNodes) last.nullAfter = (last.nullAfter ?? 0) + cc.endNullNodes;
+            strings.push({
+                model: m.name,
+                key: `${m.controllerName}\u0000${at.port}\u0000${at.smartRemote}`,
+                channel: spans[i]?.channel ?? m.startChannel,
+                chunks,
+            });
+        });
+    }
+    strings.sort((a, b) => a.key.localeCompare(b.key) || a.channel - b.channel || a.model.localeCompare(b.model));
+    const out = new Map<string, ModelPortChunk[]>();
+    let key: string | undefined;
+    let place = 0;
+    for (const s of strings) {
+        place = s.key === key ? place + 1 : 1;
+        key = s.key;
+        // Runs of one string share its place, in wire order; more than ten are fitted in between.
+        const n = s.chunks.length;
+        s.chunks.forEach((c, j) => (c.order = 10 * place + (n <= 10 ? j : Math.round((9000 * j) / (n - 1)) / 1000)));
+        out.set(s.model, [...(out.get(s.model) ?? []), ...s.chunks]);
+    }
+    return out;
+}
+
+/** A stretch of a string's wire: `count` nodes from `node`, or that many positions with no node. */
+interface WireItem {
+    node?: number;
+    count: number;
+    /** The nodes go out last to first. */
+    reverse?: boolean;
+}
+
+function reverseWire(wire: WireItem[]): WireItem[] {
+    return [...wire].reverse().map((w) => (w.node === undefined ? w : { ...w, reverse: !w.reverse }));
+}
+
+/** Turn every second stretch of `fold` positions round; a short last stretch is left as it is. */
+function zigZagWire(wire: WireItem[], fold: number): WireItem[] {
+    const total = wire.reduce((a, w) => a + w.count, 0);
+    if (fold >= total) return wire;
+    const out: WireItem[] = [];
+    let rest = wire.map((w) => ({ ...w }));
+    for (let at = 0, n = 0; at < total; at += fold, ++n) {
+        // Cut the next stretch off the front.
+        const part: WireItem[] = [];
+        let need = Math.min(fold, total - at);
+        while (need > 0) {
+            const w = rest[0];
+            const take = Math.min(need, w.count);
+            part.push({ ...w, count: take });
+            if (take === w.count) rest = rest.slice(1);
+            else rest[0] = { ...w, count: w.count - take, ...(w.node === undefined ? {} : { node: w.node + take }) };
+            need -= take;
+        }
+        out.push(...(n % 2 && at + fold <= total ? reverseWire(part) : part));
+    }
+    return out;
+}
+
+/** Put back together what a fold cut without turning: neighbours that carry on from one another. */
+function joinWire(wire: WireItem[]): WireItem[] {
+    const out: WireItem[] = [];
+    for (const w of wire) {
+        const p = out[out.length - 1];
+        const follows =
+            p &&
+            (w.node === undefined
+                ? p.node === undefined
+                : p.node !== undefined &&
+                  !!p.reverse === !!w.reverse &&
+                  (w.reverse ? w.node + w.count === p.node : p.node + p.count === w.node));
+        if (!follows) out.push({ ...w });
+        else {
+            if (w.reverse) p.node = w.node;
+            p.count += w.count;
+        }
+    }
+    return out;
+}
+
+/** Pixels the controller connection gives each node. */
+function groupCountOf(m: XlModelChannelInfo): number {
+    const g = m.controllerConnection?.groupCount;
+    return g !== undefined && g > 1 ? Math.floor(g) : 1;
+}
+
+/**
+ * The per-string settings a model's controller applies in the xLights layout,
+ * which the player takes over when it wires the model: what the controller
+ * connection sets, else the controller's default where xLights manages every
+ * setting of that controller.  One left out is not known here (the controller
+ * keeps whatever it has), so it is left with the controller.
+ */
+export interface ControllerSettingsOfModel {
+    /** Percent. */
+    brightness?: number;
+    gamma?: number;
+    colorOrder?: string;
+    groupCount?: number;
+}
+
+export function controllerSettingsOf(
+    m: XlModelChannelInfo,
+    controllers: XlControllerInfo[],
+): ControllerSettingsOfModel {
+    const cc = m.controllerConnection;
+    const ctrl = controllers.find((c) => c.name === m.controllerName);
+    const managed = !!ctrl?.fullxLightsControl;
+    const out: ControllerSettingsOfModel = {};
+    const brightness = cc?.brightness ?? (managed ? (ctrl?.defaultBrightnessUnderFullControl ?? 100) : undefined);
+    const gamma = cc?.gamma ?? (managed ? (ctrl?.defaultGammaUnderFullControl ?? 1) : undefined);
+    const colorOrder = cc?.colorOrder ?? (managed ? 'RGB' : undefined);
+    if (brightness !== undefined) out.brightness = brightness;
+    if (gamma !== undefined) out.gamma = gamma;
+    if (colorOrder !== undefined) out.colorOrder = colorOrder;
+    if (cc?.groupCount !== undefined || managed) out.groupCount = groupCountOf(m);
+    return out;
+}
+
+/** The part of those the player has work to do for: nothing for 100%, gamma 1 and RGB. */
+export function controllerSideOf(
+    m: XlModelChannelInfo,
+    controllers: XlControllerInfo[],
+): ControllerSideSettings | undefined {
+    const s = controllerSettingsOf(m, controllers);
+    const out: ControllerSideSettings = {};
+    if (s.brightness !== undefined && s.brightness !== 100)
+        out.brightness = Math.min(1, Math.max(0, s.brightness / 100));
+    if (s.gamma !== undefined && s.gamma > 0 && s.gamma !== 1) out.gamma = s.gamma;
+    if (s.colorOrder && s.colorOrder.toUpperCase() !== 'RGB') out.colorOrder = s.colorOrder.toUpperCase();
+    return Object.keys(out).length ? out : undefined;
 }
 
 /** The channels a model's wire takes up, by string; the skipped positions of a holey Custom model included. */
@@ -237,6 +471,7 @@ export function rewriteIntentsForPlan(
     plan: WiringPlan,
     models: XlModelChannelInfo[],
     baseIntentOf: (m: XlModelChannelInfo) => ControllerModelIntent,
+    controllers: XlControllerInfo[] = [],
 ): void {
     if (!plan.overridden.length) return;
     const overridden = new Set(plan.overridden);
@@ -252,8 +487,8 @@ export function rewriteIntentsForPlan(
         if (!m) continue;
         const cpn = channelsPerNode(m);
         const base = baseIntentOf(m);
-        // Black pixels are the player's: to the controller the piece is one plain string, as long as all of it.
-        const positions = (s.nullBefore ?? 0) + s.nodeCount + (s.nullAfter ?? 0);
+        // Black pixels and a node's repeats are the player's: to the controller the piece is one plain string, as long as all of it.
+        const positions = (s.nullBefore ?? 0) + s.nodeCount * (s.groupCount ?? 1) + (s.nullAfter ?? 0);
         const intent: ControllerModelIntent = {
             ...base,
             controllerPort: s.port,
@@ -272,6 +507,19 @@ export function rewriteIntentsForPlan(
         delete intent.nullPixels;
         delete intent.endNullPixels;
         delete intent.reverse;
+        delete intent.zigZag;
+        // ...and the upload has to say so, or the controller keeps the nulls and direction it had there.
+        intent.playerWired = true;
+        // The settings the player applies for the model are neutral on the controller; the rest stay the controller's own.
+        const mine = controllerSettingsOf(m, controllers);
+        delete intent.brightness;
+        delete intent.gamma;
+        delete intent.colorOrder;
+        delete intent.groupCount;
+        if (mine.brightness !== undefined) intent.brightness = 100;
+        if (mine.gamma !== undefined) intent.gamma = 1;
+        if (mine.colorOrder !== undefined) intent.colorOrder = 'RGB';
+        if (mine.groupCount !== undefined) intent.groupCount = 1;
         delete intent.smartRemote;
         if (s.smartRemote > 0) intent.smartRemote = s.smartRemote;
         const arr = byController.get(s.controller) ?? [];
@@ -282,6 +530,8 @@ export function rewriteIntentsForPlan(
 
 export interface TestTweakHooks {
     log: (level: 'info' | 'warn' | 'error', msg: string) => void;
+    /** Whether a model on a controller port is on a pixel port (not serial, not a matrix).  Every one is when absent. */
+    onPixelPort?: (m: XlModelChannelInfo) => boolean;
     /** The wiring plan changed: upload intents need rebuilding and republishing. */
     onWiringChanged: () => void;
 }
@@ -294,6 +544,7 @@ export class TestTweakService {
     private models: XlModelChannelInfo[] = [];
     private controllers: XlControllerInfo[] = [];
     private xlGroups: XlModelGroup[] = [];
+    private xlChunks = new Map<string, ModelPortChunk[]>();
     private pipeline?: PixelPipeline;
     private active?: ActiveTest;
 
@@ -338,6 +589,7 @@ export class TestTweakService {
         this.models = models;
         this.controllers = controllers;
         this.xlGroups = xlGroups;
+        this.xlChunks = xlChunksFrom(models, this.hooks.onPixelPort);
         this.replan();
     }
 
@@ -351,11 +603,21 @@ export class TestTweakService {
         this.plan = this.models.length
             ? planChunkWiring(
                   this.doc,
-                  wiringModelsFrom(this.models, this.controllers),
+                  wiringModelsFrom(this.models, this.controllers, this.xlChunks),
                   spareChannelsFrom(this.models, this.controllers),
+                  this.controllers.map((c) => ({
+                      name: c.name,
+                      startChannel: c.startChannel,
+                      channels: c.maxChannels,
+                  })),
               )
             : EMPTY_PLAN;
         return before !== JSON.stringify([this.plan.overridden, this.plan.strings]);
+    }
+
+    /** Channels a controller needs when the wiring puts more on it than the xLights layout gives it. */
+    resizedChannels(controller: string): number | undefined {
+        return this.plan.resized.find((r) => r.controller === controller)?.channels;
     }
 
     /** Hook for the intent builders: apply the current plan to a controller-name map of intents. */
@@ -363,7 +625,7 @@ export class TestTweakService {
         byController: Map<string, ControllerModelIntent[]>,
         baseIntentOf: (m: XlModelChannelInfo) => ControllerModelIntent,
     ): void {
-        rewriteIntentsForPlan(byController, this.plan, this.models, baseIntentOf);
+        rewriteIntentsForPlan(byController, this.plan, this.models, baseIntentOf, this.controllers);
     }
 
     /** A pipeline was built (or torn down): give it the trims, the wiring and any running test. */
@@ -377,9 +639,23 @@ export class TestTweakService {
     private applyOutputs(): void {
         this.pipeline?.configureOutputs({
             adjust: adjustFromDoc(this.doc),
-            strings: this.plan.strings,
+            strings: this.wiredRuns(),
             skipModels: this.plan.overridden,
             ignoreSequence: ignoredSequenceModels(this.doc),
+        });
+    }
+
+    /** The plan's strings with what the player now does for each model in place of its controller. */
+    private wiredRuns(): WiredRun[] {
+        const byName = new Map(this.models.map((m) => [m.name, m]));
+        const sides = new Map<string, ControllerSideSettings | undefined>();
+        return this.plan.strings.map((s) => {
+            if (!sides.has(s.model)) {
+                const m = byName.get(s.model);
+                sides.set(s.model, m && controllerSideOf(m, this.controllers));
+            }
+            const side = sides.get(s.model);
+            return side ? { ...s, controllerSide: side } : s;
         });
     }
 
@@ -427,6 +703,8 @@ export class TestTweakService {
                 };
                 const xlWire = xlWireOf(m);
                 if (xlWire) info.xlWire = xlWire;
+                const xlChunks = this.xlChunks.get(m.name);
+                if (xlChunks) info.xlChunks = xlChunks;
                 const subs = this.pipeline?.subModelCount(m.name);
                 if (subs) info.subModels = subs;
                 if (cc?.smartRemote) info.smartRemote = cc.smartRemote;
@@ -442,6 +720,7 @@ export class TestTweakService {
                 if (cc?.colorOrder) info.xlColorOrder = cc.colorOrder;
                 if (cc?.brightness !== undefined) info.xlBrightness = cc.brightness;
                 if (cc?.gamma !== undefined) info.xlGamma = cc.gamma;
+                if (groupCountOf(m) > 1) info.xlGroupCount = groupCountOf(m);
                 return info;
             })
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -463,7 +742,9 @@ export class TestTweakService {
             models: this.modelInfo(),
             controllers: this.controllerInfo(),
             problems: this.plan.problems,
-            rewired: this.plan.overridden,
+            rewired: this.plan.overridden.filter((n) => !this.plan.carried.includes(n)),
+            ...(this.plan.carried.length ? { carried: this.plan.carried } : {}),
+            ...(this.plan.resized.length ? { resized: this.plan.resized } : {}),
             revision: this.revision,
         };
     }

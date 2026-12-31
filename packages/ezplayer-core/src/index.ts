@@ -231,6 +231,7 @@ export {
     portCountAgrees,
     reconcileInputs,
     dropUnusedTrailingOutputs,
+    growOutputs,
     overlayHealth,
     healthNeedsAttention,
     applyOverrides,
@@ -533,6 +534,8 @@ export type {
     PortChain,
     PortChainEntry,
     SpareChannels,
+    WiringController,
+    ResizedController,
     XlWireRun,
     TestPatternKind,
     TestPatternPreset,
@@ -552,3 +555,11 @@ export type {
     WiringModel,
     WiringPlan,
 } from './types/TestTweak';
+
+export { layoutControllerChannels, portProtocolKind, roundToUniverses } from './util/controllerChannelLayout';
+export type {
+    ControllerLayout,
+    ControllerLayoutOptions,
+    PortModel,
+    PortProtocolKind,
+} from './util/controllerChannelLayout';

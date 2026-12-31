@@ -605,3 +605,44 @@ describe('what a reconfigure does with the settings a model leaves unset', () =>
         expect(stamped[0].brightness).toBe(40);
     });
 });
+
+describe('stampPlayerWired', () => {
+    it('says "no nulls, forward" for strings the player wires and leaves the others unsaid', async () => {
+        const { stampPlayerWired } = await import('./controller-ops');
+        const intent = (name: string, playerWired?: boolean) => ({
+            name,
+            controllerPort: 1,
+            protocol: 'ws2811',
+            startChannel: 1,
+            nodeCount: 5,
+            ...(playerWired ? { playerWired } : {}),
+        });
+        interface S {
+            models: { name: string }[];
+            nullPixels?: number;
+            endNullPixels?: number;
+            reverse?: boolean;
+            zigZag?: number;
+            isDummy?: boolean;
+        }
+        const vs = (...names: string[]): S => ({ models: names.map((name) => ({ name })) });
+        const ports: (S & { virtualStrings?: S[] })[] = [
+            { ...vs(), virtualStrings: [vs('A', 'B'), vs('B')] },
+            { ...vs(), virtualStrings: [vs('X'), { ...vs('A'), nullPixels: 2 }] },
+            { ...vs('B') },
+        ];
+        stampPlayerWired(ports, [intent('A', true), intent('B', true), intent('X')]);
+        expect(ports[0].virtualStrings!.map((s) => [s.nullPixels, s.endNullPixels, s.reverse])).toEqual([
+            [0, 0, false],
+            [0, 0, false],
+        ]);
+        expect(ports[0]).toMatchObject({ nullPixels: 0, endNullPixels: 0, reverse: false, zigZag: 0 });
+        expect(ports[0].virtualStrings![0].zigZag).toBe(0);
+        // X is as xLights has it: nothing said, so the controller keeps its own.  What is said stays.
+        expect(ports[1].virtualStrings![0].nullPixels).toBeUndefined();
+        expect(ports[1].virtualStrings![0].zigZag).toBeUndefined();
+        expect(ports[1].virtualStrings![1]).toMatchObject({ nullPixels: 2, endNullPixels: 0, reverse: false });
+        expect(ports[1].nullPixels).toBeUndefined();
+        expect(ports[2]).toMatchObject({ nullPixels: 0, reverse: false });
+    });
+});

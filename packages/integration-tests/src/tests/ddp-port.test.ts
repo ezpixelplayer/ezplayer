@@ -52,7 +52,10 @@ describe('advanced DDP port override', () => {
         await fpp.command('Start Playlist', 'PortShow', 0, 0, 0);
         await fpp.waitForStatus((s) => s.status_name === 'playing', { label: 'port play', timeoutMs: 20_000 });
         await mock.ddp.waitForFrames(10, { timeoutMs: 20_000 });
-        expect(Array.from(mock.ddp.channelRange(0, 3))).toEqual([37, 37, 37]);
+        // Frames sent before the sequence starts are blank, so ten of them need not hold its data yet.
+        await expect
+            .poll(() => Array.from(mock.ddp.channelRange(0, 3)), { timeout: 10_000, interval: 100 })
+            .toEqual([37, 37, 37]);
         await fpp.command('Stop Now');
     }, 60_000);
 });

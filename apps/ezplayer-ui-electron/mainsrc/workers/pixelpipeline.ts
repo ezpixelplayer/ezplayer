@@ -47,6 +47,7 @@ import {
     type LayoutModelSpec,
     type LayoutManifest,
     type OpenControllerReport,
+    type ControllerSideSettings,
     type OutputModelAdjust,
     type OutputSpec,
     type SpatialPatternParams,
@@ -125,6 +126,10 @@ export interface WiredRun {
     nullAfter?: number;
     /** The nodes go out last to first. */
     reverse?: boolean;
+    /** Each node takes this many pixels on the wire, all showing the same. */
+    groupCount?: number;
+    /** The controller connection's color order, gamma and brightness, applied here because the controller is told not to. */
+    controllerSide?: ControllerSideSettings;
 }
 
 let nextPipelineId = 1;
@@ -358,7 +363,8 @@ export class PixelPipeline {
                 if (w.controller !== s.id || !cpn || dst < 0) continue;
                 const before = (w.nullBefore ?? 0) * cpn;
                 // The whole piece is the plan's: nothing else may write there, so its black stays black.
-                clear.push({ dstOffset: dst, count: before + (w.nodeCount + (w.nullAfter ?? 0)) * cpn });
+                const group = Math.max(1, w.groupCount ?? 1);
+                clear.push({ dstOffset: dst, count: before + (w.nodeCount * group + (w.nullAfter ?? 0)) * cpn });
                 if (w.nodeCount > 0)
                     place.push({
                         model: w.model,
@@ -366,6 +372,8 @@ export class PixelPipeline {
                         nodeCount: w.nodeCount,
                         dstOffset: dst + before,
                         ...(w.reverse ? { reverse: true } : {}),
+                        ...(group > 1 ? { groupCount: group } : {}),
+                        ...(w.controllerSide ? { controllerSide: w.controllerSide } : {}),
                     });
             }
             return {

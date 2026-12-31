@@ -250,9 +250,11 @@ export function portCountAgrees(
     intendedChannels: number | undefined,
     actualPixels: number | undefined,
     actualColorOrder?: string,
+    /** The pixels the port lights when the controller repeats some: a device may count those instead. */
+    intendedLitPixels?: number,
 ): boolean {
     if (intendedPixels === undefined || actualPixels === undefined) return true;
-    if (intendedPixels === actualPixels) return true;
+    if (intendedPixels === actualPixels || intendedLitPixels === actualPixels) return true;
     if (intendedChannels === undefined) return false;
     return Math.ceil(intendedChannels / devicePixelWidth(actualColorOrder)) === actualPixels;
 }
@@ -416,7 +418,15 @@ export function reconcilePorts(
             row.actualChannels = devicePortChannels(a);
             const intendedStart = intendedStarts.get(a.port);
             if (!active) row.drift = 'missing';
-            else if (!portCountAgrees(row.intendedPixels, row.intendedChannels, a.pixels, a.colorOrder))
+            else if (
+                !portCountAgrees(
+                    row.intendedPixels,
+                    row.intendedChannels,
+                    a.pixels,
+                    a.colorOrder,
+                    intentByPort.get(a.port)?.litPixels,
+                )
+            )
                 row.drift = 'count';
             else if (
                 intendedStart !== undefined &&
@@ -773,6 +783,38 @@ export function dropUnusedTrailingOutputs(
     if (last === 0) return outputs;
     const kept = outputs.filter((o) => o.universe === undefined || o.startChannel <= last);
     return kept.length ? kept : outputs.slice(0, 1);
+}
+
+/**
+ * The outputs made to take in `channels` channels, when that is more than they
+ * do: what a controller's input becomes when the player's wiring puts more on
+ * it than the xLights layout sized it for.
+ *
+ * A universe protocol gets more universes, numbered on from its last and of
+ * that one's size, which is where the player's sender puts data past the last
+ * universe it was given.  Anything else (DDP) is one block that gets longer.
+ */
+export function growOutputs(
+    outputs: ControllerOutputIntent[] | undefined,
+    channels: number,
+): ControllerOutputIntent[] | undefined {
+    if (!outputs?.length) return outputs;
+    let total = outputs.reduce((n, o) => n + o.channels, 0);
+    if (channels <= total) return outputs;
+    const last = outputs[outputs.length - 1];
+    const proto = last.type.toLowerCase();
+    if ((proto !== 'e131' && proto !== 'artnet') || last.universe === undefined || last.channels <= 0) {
+        return [...outputs.slice(0, -1), { ...last, channels: last.channels + channels - total }];
+    }
+    const grown = [...outputs];
+    let universe = last.universe;
+    let at = last.startChannel + last.channels;
+    while (total < channels) {
+        grown.push({ ...last, universe: ++universe, startChannel: at });
+        at += last.channels;
+        total += last.channels;
+    }
+    return grown;
 }
 
 /**

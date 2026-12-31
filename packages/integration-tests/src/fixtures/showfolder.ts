@@ -15,6 +15,10 @@ export interface FixtureShowOptions {
     controllerName?: string;
     /** DDP destination. Default 127.0.0.1 (the mock). */
     controllerIp?: string;
+    /** What xLights says the controller is. Default vendor FPP with no model, which has no capability list. */
+    controller?: { vendor: string; model: string; variant?: string };
+    /** More attributes for the <Controller> element, e.g. 'FullxLightsControl="TRUE"'. */
+    controllerAttrs?: string;
     /** xLights DDP "Channels Per Packet". Default 1440. */
     ddpChannelsPerPacket?: number;
     /** Make the controller E1.31 with these universes; `channels` becomes their total. */
@@ -63,7 +67,7 @@ export async function createFixtureShow(opts: FixtureShowOptions = {}): Promise<
 
     const networks = `<?xml version="1.0" encoding="UTF-8"?>
 <Networks computer="test" GlobalFPPProxy="" GlobalForceLocalIP="" AutoUpdateFromBase="0" BaseShowDir="">
-  <Controller Id="1" Name="${name}" Description="" Type="Ethernet" Vendor="FPP" Model="" Variant="" AutoSize="1" FromBase="0" ActiveState="Active" AutoLayout="1" AutoUpload="0" SuppressDuplicates="0" Monitor="0" IP="${ip}" Protocol="${protocol}" FPPProxy="" Priority="100" Version="1" Expanded="FALSE" UPS="FALSE" ForceLocalIP="">
+  <Controller Id="1" Name="${name}" Description="" Type="Ethernet" Vendor="${opts.controller?.vendor ?? 'FPP'}" Model="${opts.controller?.model ?? ''}" Variant="${opts.controller?.variant ?? ''}" ${opts.controllerAttrs ?? ''} AutoSize="1" FromBase="0" ActiveState="Active" AutoLayout="1" AutoUpload="0" SuppressDuplicates="0" Monitor="0" IP="${ip}" Protocol="${protocol}" FPPProxy="" Priority="100" Version="1" Expanded="FALSE" UPS="FALSE" ForceLocalIP="">
     ${networkLines.join('\n    ')}
   </Controller>
 </Networks>

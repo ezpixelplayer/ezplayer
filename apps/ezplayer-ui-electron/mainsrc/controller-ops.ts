@@ -1157,6 +1157,38 @@ async function runAction(
     }
 }
 
+/**
+ * Null pixels, reversal and zig-zag on strings the player wires are the
+ * player's: it sends the black pixels and turns the nodes round itself.  An unset setting
+ * means "leave the controller's as it is", which here would leave whatever
+ * the string in that place had before the rewiring, so these are set outright.
+ * A string counts when every model on it is player-wired.
+ */
+export function stampPlayerWired<
+    S extends {
+        nullPixels?: number;
+        endNullPixels?: number;
+        reverse?: boolean;
+        zigZag?: number;
+        models?: { name: string }[];
+    },
+>(ports: (S & { virtualStrings?: (S & { isDummy?: boolean })[] })[], intents: ControllerModelIntent[]): void {
+    const wired = new Set(intents.filter((i) => i.playerWired).map((i) => i.name));
+    if (!wired.size) return;
+    const mine = (s: S) => !!s.models?.length && s.models.every((m) => wired.has(m.name));
+    const stamp = (s: S) => {
+        s.nullPixels ??= 0;
+        s.endNullPixels ??= 0;
+        s.reverse ??= false;
+        s.zigZag ??= 0;
+    };
+    for (const p of ports) {
+        const strings = (p.virtualStrings ?? []).filter((vs) => !vs.isDummy);
+        for (const vs of strings) if (mine(vs)) stamp(vs);
+        if (strings.length ? strings.every(mine) : mine(p)) stamp(p);
+    }
+}
+
 /** Core ControllerModelIntent[] → the library's per-(model,string)
  *  ModelPortIntent[], expanding multi-string models across ports. */
 function toLibIntents(mis: ControllerModelIntent[]): ModelPortIntent[] {
@@ -1328,6 +1360,7 @@ async function runUpload(
                 outputs: outputs.length ? outputs : undefined,
                 controllerStartChannel: rec.startChannel,
             });
+            stampPlayerWired(derived.ports, rec.modelIntents ?? []);
             // The request may say outright; otherwise the player setting, the
             // record and xLights' Full xLights Control flag decide.
             const stampUnset =

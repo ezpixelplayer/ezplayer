@@ -261,3 +261,35 @@ describe('port settings in the intent', () => {
         expect(expandIntentStrings([mi({ name: 'Arch', controllerPort: 1, brightness: 80 })])[0].brightness).toBe(80);
     });
 });
+
+describe('a port with a grouped model', () => {
+    const intents = [
+        mi({ name: 'A', controllerPort: 1, startChannel: 1, nodeCount: 5, channels: 15 }),
+        mi({ name: 'G', controllerPort: 1, startChannel: 16, nodeCount: 2, channels: 6, groupCount: 3 }),
+    ];
+    const device = (pixels: number): ControllerPort[] => [{ port: 1, pixels, startChannel: 1 }];
+
+    it('says how many pixels it lights as well as how many it has', () => {
+        expect(portIntentFromModelIntents(intents)[0]).toMatchObject({ pixels: 7, litPixels: 11 });
+        expect(portIntentFromModelIntents([intents[0]])[0].litPixels).toBeUndefined();
+    });
+
+    it('agrees with a device that counts either way, and with no other count', () => {
+        const intent = portIntentFromModelIntents(intents);
+        expect(reconcilePorts(intent, device(7))[0].drift).toBe('ok');
+        expect(reconcilePorts(intent, device(11))[0].drift).toBe('ok');
+        expect(reconcilePorts(intent, device(9))[0].drift).toBe('count');
+    });
+
+    it('holds a string the player wires to no nulls on the controller', () => {
+        const wired = portIntentFromModelIntents([{ ...intents[0], playerWired: true }]);
+        expect(wired[0]).toMatchObject({ nullPixels: 0, endNullPixels: 0 });
+        const have: ControllerPort[] = [{ port: 1, pixels: 5, startChannel: 1, nullPixels: 2 }];
+        expect(reconcilePorts(wired, have, undefined, undefined, { check: 'specified' })[0].drift).toBe('settings');
+        expect(
+            reconcilePorts(portIntentFromModelIntents([intents[0]]), have, undefined, undefined, {
+                check: 'specified',
+            })[0].drift,
+        ).toBe('ok');
+    });
+});

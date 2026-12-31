@@ -798,6 +798,12 @@ export interface KnownController {
     /** Absolute 1-based channel span. */
     startChannel?: number;
     channelCount?: number;
+    /**
+     * Set when the player's wiring puts more channels on the controller than
+     * the xLights layout gives it: the layout's count, `channelCount` and
+     * `outputs` being the larger ones the controller now needs.
+     */
+    xlChannelCount?: number;
     /** xLights intent: which model(s)/pixels should plug into each physical port */
     ports?: ControllerPortIntent[];
     /** xLights intent for the controller's serial ports */
@@ -1028,6 +1034,12 @@ export interface ControllerModelIntent {
     gamma?: number;
     groupCount?: number;
     reverse?: boolean;
+    /**
+     * Set if the string comes from the player's own wiring.
+     * This is means certain responsibilities are taken by the player, rather than
+     * the controller, regardless of what the original layout said.
+     */
+    playerWired?: boolean;
     zigZag?: number;
     smartRemote?: number;
     smartRemoteType?: string;
@@ -1243,6 +1255,12 @@ export interface ControllerPortIntent {
     modelLabels?: string[];
     /** Pixels expected ON THIS PORT (landing strings only, not whole-model totals). */
     pixels: number;
+    /**
+     * The pixels those light, when the controller repeats some of them (a
+     * group count): what a device that counts lit pixels reports for the port.
+     * Absent when it is the same number.
+     */
+    litPixels?: number;
     /** Channels those pixels take, when known. A one-channel node is a pixel to
      *  the layout and a third of one to a controller, so a count in channels is
      *  what the two sides can agree on. */

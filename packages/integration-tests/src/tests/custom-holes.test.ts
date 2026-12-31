@@ -6,7 +6,10 @@
  *
  *  Rewired in Test + Tweak, the skipped position is a black pixel the player
  *  sends: restating the xLights wiring keeps it, joining the chunks closes it,
- *  and a dropped node with a black pixel in its place blacks one pixel out. */
+ *  and a dropped node with a black pixel in its place blacks one pixel out.
+ *  Wiring that needs more channels than the layout gave the controller makes
+ *  the controller bigger: the player sends the extra, and the upload intent
+ *  asks for an input that size. */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startMockController, type MockController } from '@ezplayer/epp-mock-controller';
@@ -55,7 +58,8 @@ async function waitForPositions(want: string[], label: string, timeoutMs = 8000)
 }
 
 beforeAll(async () => {
-    mock = await startMockController({ channels: CHANNELS, ddpPort: 4048 });
+    // Room past the layout's 30 channels, for the wiring that outgrows them.
+    mock = await startMockController({ channels: CHANNELS + 6, ddpPort: 4048 });
     show = await createFixtureShow({
         channels: CHANNELS,
         modelsXml:
@@ -210,18 +214,49 @@ describe('rewiring it', () => {
         await waitForPositions([SEQ, SEQ, DARK, SEQ, SEQ, SEQ, SEQ, DARK], 'the third pixel blacked out');
     });
 
-    it('reports black pixels the controller has no channels for, and keeps the xLights wiring', async () => {
+    it('makes the controller bigger when the wiring needs more channels than the layout gave it', async () => {
         const controller = (await ok('GET')).controllers[0].name;
-        // Seven nodes and four black pixels: eleven positions on a controller with ten.
+        // Four black pixels and seven nodes: eleven positions on a controller with ten.
         const snap = await ok(
             'PUT',
             '/doc',
-            docWith([{ nodeStart: 0, nodeCount: 7, controller, port: 1, order: 10, nullAfter: 4 }]),
+            docWith([{ nodeStart: 0, nodeCount: 7, controller, port: 1, order: 10, nullBefore: 4 }]),
         );
-        expect(snap.rewired).toEqual([]);
-        expect(snap.problems.map((p) => p.model)).toEqual(['Col']);
-        // Back as xLights has it: the skipped position passes the file through again.
-        await waitForPositions([SEQ, SEQ, SEQ, SEQ, SEQ, SEQ, SEQ, SEQ], 'the xLights wiring');
+        expect(snap.problems).toEqual([]);
+        expect(snap.rewired).toEqual(['Col']);
+        expect(snap.resized).toEqual([{ controller, channels: 33, xlChannels: 30 }]);
+
+        // The eleventh position is past the layout's last channel, and is sent all the same.
+        await waitForPositions([DARK, DARK, DARK, DARK, SEQ, SEQ, SEQ, SEQ], 'four black pixels, then the nodes');
+        const deadline = Date.now() + 8000;
+        while (Array.from(mock.ddp.channelRange(24, 9)).join() !== Array(9).fill(42).join()) {
+            if (Date.now() > deadline)
+                throw new Error(`positions 9 to 11: ${Array.from(mock.ddp.channelRange(24, 12))}`);
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        expect(Array.from(mock.ddp.channelRange(33, 3))).toEqual([0, 0, 0]);
+
+        // What the Controllers screen compares the device with, and what an upload writes.
+        const state = (await (await fetch(`${app.base}/api/ezp/controllers`)).json()) as {
+            known?: {
+                name: string;
+                channelCount?: number;
+                xlChannelCount?: number;
+                outputs?: { type: string; channels: number }[];
+            }[];
+        };
+        const known = state.known?.find((k) => k.name === controller);
+        expect(known?.channelCount).toBe(33);
+        expect(known?.xlChannelCount).toBe(30);
+        expect(known?.outputs?.map((o) => [o.type, o.channels])).toEqual([['ddp', 33]]);
+        expect((await intents(controller)).map((i) => [i.startChannel, i.nodeCount])).toEqual([
+            // The model's own two strings and the controller's spare channels, in port order...
+            [1, 3],
+            [10, 5],
+            [25, 2],
+            // ...and the last position on the first channel past the layout's 30.
+            [31, 1],
+        ]);
         await fpp.command('Stop Now');
         await ok('PUT', '/doc', { version: 2, models: {}, profiles: [], groups: [], presets: [] });
     });

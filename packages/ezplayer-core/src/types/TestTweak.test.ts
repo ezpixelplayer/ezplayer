@@ -439,6 +439,136 @@ describe('planChunkWiring', () => {
             { ...piece, nodeStart: 0, nodeCount: 1, channel: 201, nullAfter: 2 },
         ]);
     });
+
+    const controllers = [
+        { name: 'C1', startChannel: 1, channels: 450 },
+        { name: 'C2', startChannel: 1001, channels: 150 },
+    ];
+
+    it('grows a controller that has no room left, past its last channel', () => {
+        const doc = docOf({ A: { chunks: [{ ...chunk(0, 100, 1, 10), nullAfter: 1 }] } });
+        const plan = planChunkWiring(doc, models, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.overridden).toEqual(['A']);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel, s.nullAfter ?? 0])).toEqual([
+            [0, 100, 1, 0],
+            // The black pixel alone, on the first channels after the controller's own.
+            [100, 0, 451, 1],
+        ]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 453, xlChannels: 450 }]);
+    });
+
+    it('grows the controller a model moves to, and uses spare channels first', () => {
+        // X leaves C2 for C1, which has nothing free: its 150 channels go after C1's 450.
+        const doc = docOf({ X: { chunks: [chunk(0, 50, 3, 10)] } });
+        const plan = planChunkWiring(doc, models, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.strings.map((s) => [s.controller, s.port, s.nodeCount, s.channel])).toEqual([['C1', 3, 50, 451]]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 600, xlChannels: 450 }]);
+
+        // With 30 channels spare the first ten nodes go there and the rest past the end.
+        const some = planChunkWiring(doc, models, { C1: [{ channel: 401, count: 30 }] }, [
+            { name: 'C1', startChannel: 1, channels: 450 },
+        ]);
+        expect(some.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel])).toEqual([
+            [0, 10, 401],
+            [10, 40, 451],
+        ]);
+        expect(some.resized).toEqual([{ controller: 'C1', channels: 570, xlChannels: 450 }]);
+    });
+
+    it('sizes nothing when the pool is enough', () => {
+        const plan = planChunkWiring(
+            docOf({ A: { chunks: [chunk(0, 60, 1, 10), chunk(60, 40, 2, 10)] } }),
+            models,
+            {},
+            controllers,
+        );
+        expect(plan.resized).toEqual([]);
+    });
+
+    it('reports a chunk on a controller the layout does not have', () => {
+        const doc = docOf({ A: { chunks: [{ ...chunk(0, 100, 1, 10), controller: 'Gone' }] } });
+        const plan = planChunkWiring(doc, models, {}, controllers);
+        expect(plan.overridden).toEqual([]);
+        expect(plan.problems).toEqual([
+            { model: 'A', message: '"Gone" is not a controller of this layout; it keeps the xLights wiring.' },
+        ]);
+    });
+
+    it('carries the other models of a port along, so black after one moves the next down the wire', () => {
+        // A then B on port 1, as xLights has them; X on a port of its own.
+        const wired = models.map((m) => ({
+            ...m,
+            xlChunks: [
+                chunk(0, m.nodeCount, 1, m.name === 'B' ? 20 : 10, m.name === 'X' ? 'C2' : 'C1'),
+            ],
+        }));
+        const doc = docOf({ A: { chunks: [{ ...chunk(0, 100, 1, 10), nullAfter: 1 }] } });
+        const plan = planChunkWiring(doc, wired, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.overridden).toEqual(['A', 'B']);
+        expect(plan.carried).toEqual(['B']);
+        expect(plan.strings.map((s) => [s.model, s.nodeStart, s.nodeCount, s.channel, s.nullAfter ?? 0])).toEqual([
+            ['A', 0, 100, 1, 0],
+            // The black pixel takes B's first channels, and B follows it.
+            ['A', 100, 0, 301, 1],
+            ['B', 0, 49, 304, 0],
+            // B's last node is what no longer fits.
+            ['B', 49, 1, 451, 0],
+        ]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 453, xlChannels: 450 }]);
+
+        // Nothing rewired on the port: nobody is carried.
+        expect(planChunkWiring(docOf({}), wired, {}, controllers).overridden).toEqual([]);
+        // A moved off to a port of its own leaves B where it is.
+        const moved = planChunkWiring(docOf({ A: { chunks: [chunk(0, 100, 2, 10)] } }), wired, {}, controllers);
+        expect(moved.carried).toEqual([]);
+    });
+
+    it('keeps a position number that is not whole', () => {
+        const doc = normalizeTestTweakDoc({ models: { A: { chunks: [{ ...chunk(0, 100, 1, 10), order: 20.643 }] } } });
+        expect(doc.models.A.chunks![0].order).toBe(20.643);
+    });
+
+    it("gives a grouped model's node as many positions as it has pixels, and never cuts one", () => {
+        // B's nodes are 4 pixels each: 50 nodes are 200 pixels, 600 channels, where the layout gave it 150.
+        const grouped = models.map((m) => (m.name === 'B' ? { ...m, groupCount: 4 } : m));
+        const doc = docOf({ B: { chunks: [{ ...chunk(0, 50, 2, 10), nullBefore: 1, reverse: true }] } });
+        const plan = planChunkWiring(doc, grouped, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel, s.nullBefore ?? 0, s.groupCount ?? 1])).toEqual([
+            // Its own 150 channels: the black pixel, then 12 nodes of 12 channels; the 5 left over hold no node.
+            [38, 12, 301, 1, 4],
+            // The other 38 nodes follow on at the controller's end.
+            [0, 38, 451, 0, 4],
+        ]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 450 + 38 * 12, xlChannels: 450 }]);
+        // On a port the model counts its pixels.
+        expect(portChains(doc, (m) => (m === 'B' ? 4 : 1))[0].pixels).toBe(201);
+        expect(portChains(doc)[0].pixels).toBe(51);
+    });
+
+    it('counts the models that are not rewired when finding the end of a port', () => {
+        const info = (name: string, order: number): TweakModelInfo => ({
+            name,
+            type: 'Single Line',
+            nodeCount: 10,
+            channelsPerNode: 3,
+            startChannel: 1,
+            pixel: true,
+            stringNodeCounts: [10],
+            controller: 'C1',
+            port: 1,
+            xlChunks: [chunk(0, 10, 1, order)],
+        });
+        const all = [info('A', 10), info('B', 20), info('C', 30)];
+        const doc = docOf({ C: { chunks: [chunk(0, 10, 1, 5)] } });
+        expect(nextOrderOnPort(doc, 'C1', 1)).toBe(10);
+        // B is on the port at 20; C's own number is the document's, not the 30 of the layout.
+        expect(nextOrderOnPort(doc, 'C1', 1, 0, all)).toBe(30);
+        expect(xlightsChunks(all[1])).toEqual([chunk(0, 10, 1, 20)]);
+    });
 });
 
 describe('profiles from what xLights has', () => {

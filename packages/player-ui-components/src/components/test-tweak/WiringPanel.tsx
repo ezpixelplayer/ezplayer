@@ -28,6 +28,7 @@ import {
     splitIntoStrings,
     validateChunks,
     type ChunkProblem,
+    type ResizedController,
     type ModelPortChunk,
     type TestTweakDoc,
     type TweakControllerInfo,
@@ -44,6 +45,10 @@ export interface WiringPanelProps {
     problems: ChunkProblem[];
     /** Models whose wiring currently comes from here. */
     rewired: string[];
+    /** Controllers the wiring needs more channels on than the xLights layout gives them. */
+    resized?: ResizedController[];
+    /** Models that are not rewired but share a port with one that is. */
+    carried?: string[];
     onSelectModel: (name: string) => void;
     /** Go to the Controllers screen, where configuration is uploaded. */
     onOpenControllers?: () => void;
@@ -74,13 +79,19 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
     selectedModels,
     problems,
     rewired,
+    resized = [],
+    carried = [],
     onSelectModel,
     onOpenControllers,
 }) => {
     const [cutAt, setCutAt] = useState<Record<number, string>>({});
     const model = selectedModels.length === 1 ? models.find((m) => m.name === selectedModels[0]) : undefined;
     const chunks = model ? doc.models[model.name]?.chunks : undefined;
-    const chains = useMemo(() => portChains(doc), [doc]);
+    // A grouped model's node is several pixels of a port once the player wires it.
+    const chains = useMemo(() => {
+        const groups = new Map(models.map((m) => [m.name, m.xlGroupCount]));
+        return portChains(doc, (name) => groups.get(name));
+    }, [doc, models]);
     const dupes = useMemo(() => duplicateOrders(chains), [chains]);
 
     const setChunks = (name: string, next: ModelPortChunk[] | undefined) =>
@@ -109,7 +120,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
         patch(i, {
             controller,
             port,
-            order: controller && port > 0 ? nextOrderOnPort(doc, controller, port, sr) : chunks[i].order,
+            order: controller && port > 0 ? nextOrderOnPort(doc, controller, port, sr, models) : chunks[i].order,
         });
     };
 
@@ -127,11 +138,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                 Models you do not touch keep their xLights wiring.
             </Typography>
 
-            {!model && (
-                <Alert severity="info">
-                    Pick a model above to edit its wiring.
-                </Alert>
-            )}
+            {!model && <Alert severity="info">Pick a model above to edit its wiring.</Alert>}
 
             {model && !model.pixel && (
                 <Alert severity="info">{model.name} is not a pixel model; its wiring is not edited here.</Alert>
@@ -142,6 +149,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1, mb: 1 }}>
                         <Typography variant="subtitle2">
                             {model.name} · {model.nodeCount} px
+                            {model.xlGroupCount ? ` × ${model.xlGroupCount} on the wire` : ''}
                         </Typography>
                         <Typography variant="body2" color="text.secondary">
                             xLights:{' '}
@@ -402,6 +410,21 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                         The player's data already follows these overrides. The controllers do not until they are
                         reconfigured, which you do from the Controllers screen; its port map shows the same wiring.
                     </Typography>
+                    {resized.length > 0 && (
+                        <Alert severity="info" sx={{ mb: 1 }}>
+                            This wiring puts more channels on a controller than xLights sized it for:{' '}
+                            {resized.map((r) => `${r.controller} now ${r.channels} (was ${r.xlChannels})`).join(', ')}.
+                            The player already sends the larger size, and reconfiguring sets the controller's input to
+                            match. Uploading from xLights would set it back.
+                        </Alert>
+                    )}
+                    {carried.length > 0 && (
+                        <Alert severity="info" sx={{ mb: 1 }}>
+                            Also laid out again, because they share a port with a rewired model: {carried.join(', ')}.
+                            They keep their xLights place on the port (first is 10, next is 20) and move along the wire
+                            with what is put before them.
+                        </Alert>
+                    )}
                     {dupes.map((d, k) => (
                         <Alert key={k} severity="info" sx={{ mb: 1 }}>
                             {d.controller} port {d.port}: {d.models.join(' and ')} share position {d.order}; they go out

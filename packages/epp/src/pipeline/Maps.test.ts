@@ -235,3 +235,77 @@ describe('OutputMap', () => {
         expect(Array.from(wire)).toEqual([1, 2, 3, 0, 0, 0, 7, 8, 9, 4, 5, 6]);
     });
 });
+
+describe('controller-side settings done by the player', () => {
+    it('swaps colors over the string type order, and runs the second curve, whatever the policy', () => {
+        // A GRB string type on a connection that says GRB: the two swaps cancel, as they do on a controller.
+        const layout = compileLayout([model('A', 0, 1, GRB), model('B', 3, 1, RGB)], { channelCeiling: 6 });
+        const frame = new Uint8Array(layout.frameBytes);
+        for (const m of layout.models) frame.set([200, 100, 50], m.nodeStart * layout.pixelStride);
+        const side = { colorOrder: 'GRB', gamma: 2, brightness: 0.5 };
+        const lut = (v: number) => Math.round(255 * 0.5 * Math.pow(v / 255, 2));
+        for (const policy of ['controller', 'player'] as const) {
+            const omap = compileOutputMap(layout, [
+                {
+                    id: 'c',
+                    channelStart: 0,
+                    channelCount: 6,
+                    policy,
+                    place: [
+                        { model: 'A', nodeStart: 0, nodeCount: 1, dstOffset: 0, controllerSide: side },
+                        { model: 'B', nodeStart: 0, nodeCount: 1, dstOffset: 3, controllerSide: side },
+                    ],
+                },
+            ]);
+            const wire = new Uint8Array(6);
+            applyOutput(omap.outputs[0], 3, frame, 0, wire);
+            // A's data is G,R,B; a GRB controller sends its second channel first: R,G,B.  B's R,G,B goes out G,R,B.
+            expect(Array.from(wire)).toEqual([lut(200), lut(100), lut(50), lut(100), lut(200), lut(50)]);
+        }
+        // Without them the placed run is the data as it is.
+        const plain = compileOutputMap(layout, [
+            { id: 'c', channelStart: 0, channelCount: 6, place: [{ model: 'A', nodeStart: 0, nodeCount: 1, dstOffset: 0 }] },
+        ]);
+        const wire = new Uint8Array(6);
+        applyOutput(plain.outputs[0], 3, frame, 0, wire);
+        expect(Array.from(wire.subarray(0, 3))).toEqual([100, 200, 50]);
+    });
+
+    it('runs the connection curve after the tweak layer one, and leaves the previews alone', () => {
+        const layout = compileLayout([model('A', 0, 1)], { channelCeiling: 3 });
+        const frame = new Uint8Array(layout.frameBytes);
+        frame.set([255, 128, 0]);
+        const place = [{ model: 'A', nodeStart: 0, nodeCount: 1, dstOffset: 0, controllerSide: { colorOrder: 'BGR', brightness: 0.3 } }];
+        const omap = compileOutputMap(layout, [{ id: 'c', channelStart: 0, channelCount: 3, place, adjust: { A: { brightness: 0.5 } } }]);
+        const wire = new Uint8Array(3);
+        applyOutput(omap.outputs[0], 3, frame, 0, wire);
+        const v = (x: number) => Math.round(x * 0.5 * 0.3);
+        expect(Array.from(wire)).toEqual([v(0), v(128), v(255)]);
+        const intent = compileOutputMap(layout, [{ id: 'i', channelStart: 0, channelCount: 3, policy: 'intent', place }]);
+        applyOutput(intent.outputs[0], 3, frame, 0, wire);
+        expect(Array.from(wire)).toEqual([255, 128, 0]);
+    });
+
+    it('repeats the nodes of a grouped run, forwards and reversed, past the end of the range', () => {
+        const layout = compileLayout([model('A', 0, 3)], { channelCeiling: 9 });
+        const frame = new Uint8Array(layout.frameBytes);
+        frame.set([1, 1, 1, 2, 2, 2, 3, 3, 3]);
+        const omap = compileOutputMap(layout, [
+            {
+                id: 'c',
+                channelStart: 0,
+                channelCount: 9,
+                place: [
+                    { model: 'A', nodeStart: 0, nodeCount: 2, dstOffset: 0, groupCount: 2 },
+                    { model: 'A', nodeStart: 0, nodeCount: 3, dstOffset: 12, groupCount: 2, reverse: true },
+                ],
+            },
+        ]);
+        const out = omap.outputs[0];
+        expect(out.wireBytes).toBe(30);
+        const wire = new Uint8Array(out.wireBytes);
+        applyOutput(out, 3, frame, 0, wire);
+        const px = Array.from({ length: 10 }, (_, i) => wire[i * 3]);
+        expect(px).toEqual([1, 1, 2, 2, 3, 3, 2, 2, 1, 1]);
+    });
+});

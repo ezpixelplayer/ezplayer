@@ -28,6 +28,22 @@ export interface OutputSegmentSpec {
     /** Black pixels emitted before / after the run. */
     nullBefore?: number;
     nullAfter?: number;
+    /**
+     * What a controller would have done to the data it was sent, done here instead, under
+     * either sending policy: its color order as a swap over the order the data is in, and
+     * its gamma and brightness as a second curve.  Takes the place of the controller
+     * connection's settings (`colorOrder`, `gamma` and `brightness` above included).
+     */
+    controllerSide?: ControllerSideSettings;
+}
+
+/** A controller's per-string settings, as the player applies them when it takes them over. */
+export interface ControllerSideSettings {
+    /** The controller's color order: 'GRB' sends the data's first channel second. */
+    colorOrder?: string;
+    gamma?: number;
+    /** 0..1. */
+    brightness?: number;
 }
 
 export interface OutputSpec {
@@ -207,6 +223,20 @@ interface NodeSeg {
     colorOrder?: string;
     gamma?: number;
     brightness?: number;
+    controllerSide?: ControllerSideSettings;
+}
+
+/**
+ * A controller's color order applied over wire offsets: the controller takes the channels
+ * it is sent as R, G, B and puts each where its own order says, so the value at slot k
+ * moves to the slot of "RGB"[k] in that order.  White stays where it is.
+ */
+function swapOffsets(wo: { r: number; g: number; b: number; w: number }, order: string | undefined): { r: number; g: number; b: number; w: number } {
+    const o = (order ?? '').toUpperCase();
+    if (o.length !== 3 || o === 'RGB' || [...'RGB'].some((c) => !o.includes(c))) return wo;
+    const slots = [wo.r, wo.g, wo.b].sort((x, y) => x - y);
+    const move = (at: number) => slots[o.indexOf('RGB'[slots.indexOf(at)])];
+    return { r: move(wo.r), g: move(wo.g), b: move(wo.b), w: wo.w };
 }
 
 function positive(v: number | undefined): number | undefined {
@@ -225,18 +255,21 @@ function emitNodeSeg(b: OutBuilder, layout: DisplayLayout, s: NodeSeg, policy: O
     const player = policy === 'player';
     // The wire carries the string type's order unless a profile says otherwise. The controller connection's
     // order is the controller's to apply (a swap on top of this), so only the player policy applies it here.
-    const wo = wireOffsets(
-        codec,
-        policy === 'intent' ? undefined : adj?.colorOrder || s.colorOrder || (player ? lm.outputColorOrder : undefined),
-    );
+    const side = policy === 'intent' ? undefined : s.controllerSide;
+    const wo = side
+        ? swapOffsets(wireOffsets(codec, adj?.colorOrder), side.colorOrder)
+        : wireOffsets(
+              codec,
+              policy === 'intent' ? undefined : adj?.colorOrder || s.colorOrder || (player ? lm.outputColorOrder : undefined),
+          );
     // The model's curve is the layout's dimming curve, which the frames had undone on the way in, unless a
     // profile replaces it. The player policy then runs the controller connection's curve after it:
     // ((v^g1)*b1)^g2*b2 = v^(g1*g2) * b1^g2 * b2.
     const intent = policy === 'intent';
     const g1 = intent ? 1 : (positive(adj?.gamma) ?? positive(lm.gamma) ?? 1);
     const b1 = intent ? 1 : adj?.brightness !== undefined ? Math.min(1, Math.max(0, adj.brightness)) : (lm.brightness ?? 1);
-    const g2 = player ? (positive(s.gamma ?? lm.outputGamma) ?? 1) : 1;
-    const b2 = player ? (s.brightness ?? lm.outputBrightness ?? 1) : 1;
+    const g2 = side ? (positive(side.gamma) ?? 1) : player ? (positive(s.gamma ?? lm.outputGamma) ?? 1) : 1;
+    const b2 = side ? Math.min(1, Math.max(0, side.brightness ?? 1)) : player ? (s.brightness ?? lm.outputBrightness ?? 1) : 1;
     const gamma = g1 * g2;
     const bright = Math.pow(b1, g2) * b2;
     const gain = validGain(intent ? undefined : adj?.gain);
@@ -373,6 +406,7 @@ export function compileOutputMap(layout: DisplayLayout, specs: OutputSpec[]): Ou
                         colorOrder: seg.colorOrder,
                         gamma: seg.gamma,
                         brightness: seg.brightness,
+                        controllerSide: seg.controllerSide,
                     },
                     policy,
                     spec.adjust?.[lm.name],
