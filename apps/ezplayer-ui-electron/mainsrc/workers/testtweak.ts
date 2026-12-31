@@ -382,6 +382,8 @@ export function rewriteIntentsForPlan(
         delete intent.nullPixels;
         delete intent.endNullPixels;
         delete intent.reverse;
+        // ...and the upload has to say so, or the controller keeps the nulls and direction it had there.
+        intent.playerWired = true;
         delete intent.smartRemote;
         if (s.smartRemote > 0) intent.smartRemote = s.smartRemote;
         const arr = byController.get(s.controller) ?? [];

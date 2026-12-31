@@ -255,6 +255,8 @@ describe('rewriteIntentsForPlan', () => {
             expect(i.endNullPixels).toBeUndefined();
             expect(i.reverse).toBeUndefined();
             expect(i.stringStartChannels).toBeUndefined();
+            // Marked, so the upload tells the controller to add no nulls and not to reverse.
+            expect(i.playerWired).toBe(true);
         }
         expect(c1[1].smartRemote).toBeUndefined();
         expect(c1[2]).toMatchObject({ smartRemote: 2 });

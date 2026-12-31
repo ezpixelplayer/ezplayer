@@ -670,8 +670,8 @@ importers:
         specifier: workspace:*
         version: link:../epp
       '@ezplayer/epp-mock-controller':
-        specifier: file:..\..\libs\ezplayer-epp-mock-controller-0.0.1-dev.11.tgz
-        version: file:libs/ezplayer-epp-mock-controller-0.0.1-dev.11.tgz
+        specifier: file:..\..\libs\ezplayer-epp-mock-controller-0.0.1-dev.14.tgz
+        version: file:libs/ezplayer-epp-mock-controller-0.0.1-dev.14.tgz
       '@ezplayer/ezplayer-core':
         specifier: workspace:*
         version: link:../ezplayer-core
@@ -1570,9 +1570,9 @@ packages:
       '@ezplayer/icmp-ping':
         optional: true
 
-  '@ezplayer/epp-mock-controller@file:libs/ezplayer-epp-mock-controller-0.0.1-dev.11.tgz':
-    resolution: {integrity: sha512-upA3yVDjYQpKs+DnR3tCGlslo34opHQW/m6XuiCoG9LfwnmE3hiU378js1FPl88cFofqNFdxQVKhvHemx+PSEQ==, tarball: file:libs/ezplayer-epp-mock-controller-0.0.1-dev.11.tgz}
-    version: 0.0.1-dev.11
+  '@ezplayer/epp-mock-controller@file:libs/ezplayer-epp-mock-controller-0.0.1-dev.14.tgz':
+    resolution: {integrity: sha512-6QTCDwDO8II20rUYeD8CEyD7ay+vcWAzKTunhAfKJSZfKmH1yqi/SAl52L6HCEE1UR0fmRnZjP5E5DU49VRvOg==, tarball: file:libs/ezplayer-epp-mock-controller-0.0.1-dev.14.tgz}
+    version: 0.0.1-dev.14
     hasBin: true
 
   '@floating-ui/core@1.8.0':
@@ -6207,7 +6207,7 @@ snapshots:
     optionalDependencies:
       '@ezplayer/icmp-ping': link:packages/icmp-ping
 
-  '@ezplayer/epp-mock-controller@file:libs/ezplayer-epp-mock-controller-0.0.1-dev.11.tgz': {}
+  '@ezplayer/epp-mock-controller@file:libs/ezplayer-epp-mock-controller-0.0.1-dev.14.tgz': {}
 
   '@floating-ui/core@1.8.0':
     dependencies:

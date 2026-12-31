@@ -1034,6 +1034,12 @@ export interface ControllerModelIntent {
     gamma?: number;
     groupCount?: number;
     reverse?: boolean;
+    /**
+     * Set if the string comes from the player's own wiring.
+     * This is means certain responsibilities are taken by the player, rather than
+     * the controller, regardless of what the original layout said.
+     */
+    playerWired?: boolean;
     zigZag?: number;
     smartRemote?: number;
     smartRemoteType?: string;
