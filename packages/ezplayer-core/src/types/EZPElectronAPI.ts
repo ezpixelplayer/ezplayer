@@ -23,6 +23,7 @@ import type {
 } from './DataTypes';
 import type { ViewerStatsSummary } from '../util/viewerStats';
 import type { ControllerCommand, ControllerOpsState } from './ControllerOps';
+import type { SongCheckRequest, SongCheckWarning } from '../util/songChecks';
 
 export interface AudioDevice {
     deviceId: string;
@@ -142,6 +143,8 @@ export interface EZPElectronAPI {
     selectFiles: (options?: FileSelectOptions) => Promise<string[]>;
     autoDetectSongFilesFromFseq: (fseqPath: string) => Promise<AutoDetectedSongFiles>;
     extractAudioTagMetadata: (audioPath: string) => Promise<AudioTagMetadata>;
+    /** Layout and duration warnings for a song's files; empty when nothing looks wrong. */
+    checkSongFiles: (req: SongCheckRequest) => Promise<SongCheckWarning[]>;
     /** Import many .fseq paths using the same autodetection as single-song add. */
     batchImportSequences: (fseqPaths: string[]) => Promise<BatchImportSummary>;
     /** Import every .fseq under a folder (recursive). */

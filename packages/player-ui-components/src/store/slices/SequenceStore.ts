@@ -1,5 +1,5 @@
 import { ActionReducerMapBuilder, createAsyncThunk, createSlice, PayloadAction } from '@reduxjs/toolkit';
-import type { BatchImportSummary, SequenceRecord } from '@ezplayer/ezplayer-core';
+import type { BatchImportSummary, SequenceRecord, SongCheckRequest, SongCheckWarning } from '@ezplayer/ezplayer-core';
 import { DataStorageAPI } from '../api/DataStorageAPI';
 
 export interface SequenceState {
@@ -73,6 +73,15 @@ export const autodetectShowSequence = createAsyncThunk<
     if (!extra.autodetectShowSequence) return {};
     return await extra.autodetectShowSequence(fseqName);
 });
+
+/** Layout and duration warnings for a song (empty when unsupported). */
+export const checkSongFiles = createAsyncThunk<SongCheckWarning[], SongCheckRequest, { extra: DataStorageAPI }>(
+    'sequences/checkSongFiles',
+    async (req, { extra }) => {
+        if (!extra.checkSongFiles) return [];
+        return await extra.checkSongFiles(req);
+    },
+);
 
 /** Tag metadata for an audio file already on the player. */
 export const extractShowAudioMetadata = createAsyncThunk<

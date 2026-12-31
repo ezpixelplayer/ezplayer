@@ -29,6 +29,7 @@ import {
 } from '../..';
 import { getFSEQDurationMSBrowser } from '../../util/fsequtil';
 import { ServerFilePickerDialog } from './ServerFilePickerDialog';
+import { SongCheckWarnings, useSongCheck } from './SongCheckWarnings';
 import { saveErrorMessage, SongSaveProgress } from './SongSaveProgress';
 
 const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
@@ -129,6 +130,11 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
     const [newDurationSecs, setNewDurationSecs] = useState<number | undefined>(undefined);
     /** Save in flight: derived audio is built before the record commits. */
     const [saving, setSaving] = useState(false);
+    // Checks the saved song's own files too, so an old mismatch shows on open.
+    const songWarnings = useSongCheck(
+        { id: selectedSongId ?? undefined, fseq: newFiles.fseq, audio: newFiles.audio },
+        open && !hideFiles,
+    );
 
     useEffect(() => {
         if (open && selectedSongId) {
@@ -570,6 +576,7 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
                                             {getFileName(newFiles?.fseq || uploadedFiles?.fseq) || 'No FSEQ file'}
                                         </Typography>
                                     </Box>
+                                    <SongCheckWarnings warnings={songWarnings} kind="channels" />
                                 </Box>
 
                                 {/* MP3 File (optional) */}
@@ -606,6 +613,7 @@ export function EditSongDetailsDialog({ onClose, open, title, selectedSongId, hi
                                             {getFileName(newFiles?.audio || uploadedFiles?.audio) || 'No audio file'}
                                         </Typography>
                                     </Box>
+                                    <SongCheckWarnings warnings={songWarnings} kind="duration" />
                                 </Box>
 
                                 {/* Image File */}

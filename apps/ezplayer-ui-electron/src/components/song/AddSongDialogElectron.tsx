@@ -22,7 +22,9 @@ import {
     RootState,
     saveErrorMessage,
     setSequenceTags,
+    SongCheckWarnings,
     SongSaveProgress,
+    useSongCheck,
 } from '@ezplayer/player-ui-components';
 
 import {
@@ -55,6 +57,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
     const [needValidFseqFile, setNeedValidFseqFile] = useState(false);
     /** Save in flight: derived audio is built before the record commits. */
     const [saving, setSaving] = useState(false);
+    const songWarnings = useSongCheck({ fseq: fseqFile, audio: mp3File }, open);
     const normalizeNewSongs = useSelector((state: RootState) => state.playbackSettings.settings.normalizeNewSongs);
     /** Normalize volume for this song; defaults from Audio Settings each time the dialog opens. */
     const [normalize, setNormalize] = useState(false);
@@ -343,6 +346,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                                 </Typography>
                             )}
                             {fseqFile && <Typography sx={{ mt: 1 }}>{fseqFile}</Typography>}
+                            <SongCheckWarnings warnings={songWarnings} kind="channels" />
                         </Grid>
                         <Grid item xs={12}>
                             <Typography variant="h5" sx={{ mb: 1 }} fontWeight="bold">
@@ -357,6 +361,7 @@ export function AddSongDialogElectron({ onClose, open, title }: AddSongProps) {
                                 onChange={(e) => handleFileChange(e?.target?.files[0]?.path, 'mp3')}
                             />
                             {mp3File && <Typography sx={{ mt: 1 }}>{mp3File}</Typography>}
+                            <SongCheckWarnings warnings={songWarnings} kind="duration" />
                         </Grid>
                         <Grid item xs={12}>
                             <Typography variant="h5" sx={{ mb: 1 }} fontWeight="bold">
