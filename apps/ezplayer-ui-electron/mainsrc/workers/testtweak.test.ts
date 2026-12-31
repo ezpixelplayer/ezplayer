@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { emptyTestTweakDoc, planChunkWiring, type ControllerModelIntent, type TestTweakDoc } from '@ezplayer/ezplayer-core';
+import {
+    emptyTestTweakDoc,
+    planChunkWiring,
+    type ControllerModelIntent,
+    type ModelPortChunk,
+    type TestTweakDoc,
+} from '@ezplayer/ezplayer-core';
 import type { XlControllerInfo, XlModelChannelInfo } from 'xllayoutcalcs';
 import {
     adjustFromDoc,
+    controllerSettingsOf,
+    controllerSideOf,
     rewriteIntentsForPlan,
     spareChannelsFrom,
     wireExtentOf,
@@ -218,6 +226,149 @@ describe('xlChunksFrom', () => {
             [0, 10, 2, 20],
             [10, 10, 3, 10],
         ]);
+    });
+});
+
+describe("a controller connection's zig-zag and grouping, as the player's", () => {
+    const shape = (cs: ModelPortChunk[] | undefined) =>
+        cs!.map((c) => [c.nodeStart, c.nodeCount, c.reverse ? 'rev' : 'fwd', c.nullBefore ?? 0, c.nullAfter ?? 0, c.order]);
+
+    it('folds a string as chunks that run backwards, then turns it round if the connection says so', () => {
+        const models = [
+            model({ name: 'Z', startChannel: 1, nodeCount: 10, controllerConnection: { zigZag: 4 } }),
+            model({ name: 'ZR', startChannel: 31, nodeCount: 10, controllerPort: 2, controllerConnection: { zigZag: 4, reverse: true, nullNodes: 1 } }),
+            // A short odd stretch at the end is not folded, so nothing is cut.
+            model({ name: 'Short', startChannel: 61, nodeCount: 6, controllerPort: 3, controllerConnection: { zigZag: 4 } }),
+            // A fold as long as the string, or of one pixel, is no fold.
+            model({ name: 'Whole', startChannel: 79, nodeCount: 6, controllerPort: 4, controllerConnection: { zigZag: 6 } }),
+        ];
+        const xl = xlChunksFrom(models);
+        expect(shape(xl.get('Z'))).toEqual([
+            [0, 4, 'fwd', 0, 0, 10],
+            [4, 4, 'rev', 0, 0, 11],
+            [8, 2, 'fwd', 0, 0, 12],
+        ]);
+        // Reversed after folding: the last stretch first, the folded one forwards again; the nulls stay at the start.
+        expect(shape(xl.get('ZR'))).toEqual([
+            [8, 2, 'rev', 1, 0, 10],
+            [4, 4, 'fwd', 0, 0, 11],
+            [0, 4, 'rev', 0, 0, 12],
+        ]);
+        expect(shape(xl.get('Short'))).toEqual([[0, 6, 'fwd', 0, 0, 10]]);
+        expect(shape(xl.get('Whole'))).toEqual([[0, 6, 'fwd', 0, 0, 10]]);
+    });
+
+    it('keeps more than ten folds of a string in wire order between its neighbours', () => {
+        const models = [
+            model({ name: 'Before', startChannel: 1, nodeCount: 2 }),
+            model({ name: 'Z', startChannel: 7, nodeCount: 30, controllerConnection: { zigZag: 2 } }),
+            model({ name: 'After', startChannel: 97, nodeCount: 2 }),
+        ];
+        const xl = xlChunksFrom(models);
+        const z = xl.get('Z')!;
+        expect(z).toHaveLength(15);
+        const orders = z.map((c) => c.order);
+        expect([...orders].sort((a, b) => a - b)).toEqual(orders);
+        expect(new Set(orders).size).toBe(15);
+        expect(orders[0]).toBe(20);
+        expect(orders[14]).toBe(29);
+        expect(xl.get('Before')![0].order).toBe(10);
+        expect(xl.get('After')![0].order).toBe(30);
+    });
+
+    it('turns a model that is one string on its port round as a whole', () => {
+        const arches = model({
+            name: 'Arches',
+            displayAs: 'Arches',
+            startChannel: 1,
+            nodeCount: 6,
+            numPhysicalStrings: 2,
+            stringNodeCounts: [3, 3],
+            stringStartChannels: [1, 10],
+            controllerConnection: { reverse: true },
+        });
+        expect(shape(xlChunksFrom([arches]).get('Arches'))).toEqual([[0, 6, 'rev', 0, 0, 10]]);
+    });
+
+    it("counts a grouped model's skipped positions as its pixels, and plans its nodes that long", () => {
+        const g = model({ name: 'G', startChannel: 1, nodeCount: 5, controllerConnection: { groupCount: 3, nullNodes: 1, zigZag: 6 } });
+        // Folds of 6 pixels are folds of 2 nodes; the connection's own null is one pixel.
+        expect(shape(xlChunksFrom([g]).get('G'))).toEqual([
+            [0, 2, 'fwd', 1, 0, 10],
+            [2, 2, 'rev', 0, 0, 11],
+            [4, 1, 'fwd', 0, 0, 12],
+        ]);
+        expect(wiringModelsFrom([g], controllers)[0].groupCount).toBe(3);
+        // A fold that would cut a node's repeats is left to no one: the string goes out straight.
+        const odd = model({ name: 'G', startChannel: 1, nodeCount: 5, controllerConnection: { groupCount: 3, zigZag: 4 } });
+        expect(shape(xlChunksFrom([odd]).get('G'))).toEqual([[0, 5, 'fwd', 0, 0, 10]]);
+    });
+
+    it('takes what the connection sets, and the defaults of a controller xLights manages', () => {
+        const managed = [{ name: 'C1', fullxLightsControl: true, defaultBrightnessUnderFullControl: 30, defaultGammaUnderFullControl: 2.2 }] as XlControllerInfo[];
+        const loose = [{ name: 'C1' }] as XlControllerInfo[];
+        const plain = model({ name: 'P', startChannel: 1, nodeCount: 5 });
+        const set = model({ name: 'S', startChannel: 1, nodeCount: 5, controllerConnection: { brightness: 60, colorOrder: 'grb', groupCount: 0 } });
+        expect(controllerSettingsOf(plain, managed)).toEqual({ brightness: 30, gamma: 2.2, colorOrder: 'RGB', groupCount: 1 });
+        expect(controllerSideOf(plain, managed)).toEqual({ brightness: 0.3, gamma: 2.2 });
+        // Nothing set and nothing managed: the controller's own, whatever they are, stay with it.
+        expect(controllerSettingsOf(plain, loose)).toEqual({});
+        expect(controllerSideOf(plain, loose)).toBeUndefined();
+        expect(controllerSettingsOf(set, loose)).toEqual({ brightness: 60, colorOrder: 'grb', groupCount: 1 });
+        expect(controllerSideOf(set, loose)).toEqual({ brightness: 0.6, colorOrder: 'GRB' });
+        expect(controllerSideOf(set, managed)).toEqual({ brightness: 0.6, gamma: 2.2, colorOrder: 'GRB' });
+    });
+
+    it('uploads a rewired grouped model as plain pixels with neutral settings', () => {
+        const managed = [{ name: 'C1', startChannel: 1, maxChannels: 600, fullxLightsControl: true, defaultBrightnessUnderFullControl: 30 }] as XlControllerInfo[];
+        const loose = [{ name: 'C1', startChannel: 1, maxChannels: 600 }] as XlControllerInfo[];
+        const models = [
+            model({ name: 'G', startChannel: 1, nodeCount: 5, controllerConnection: { groupCount: 3, gamma: 2, zigZag: 6 } }),
+            model({ name: 'H', startChannel: 16, nodeCount: 5 }),
+        ];
+        const intentOf = (m: XlModelChannelInfo): ControllerModelIntent => ({
+            ...baseIntent(m),
+            ...(m.controllerConnection?.groupCount ? { groupCount: 3, gamma: 2, zigZag: 6, brightness: 80 } : {}),
+        });
+        const doc: TestTweakDoc = {
+            ...emptyTestTweakDoc(),
+            models: { G: { chunks: [{ nodeStart: 0, nodeCount: 5, controller: 'C1', port: 1, order: 10, nullAfter: 1 }] } },
+        };
+        for (const ctrls of [managed, loose]) {
+            const plan = planChunkWiring(
+                doc,
+                wiringModelsFrom(models, ctrls),
+                spareChannelsFrom(models, ctrls),
+                ctrls.map((c) => ({ name: c.name, startChannel: c.startChannel, channels: c.maxChannels })),
+            );
+            expect(plan.problems).toEqual([]);
+            expect(plan.carried).toEqual(['H']);
+            const by = new Map<string, ControllerModelIntent[]>([['C1', models.map(intentOf)]]);
+            rewriteIntentsForPlan(by, plan, models, intentOf, ctrls);
+            const all = by.get('C1')!.sort((a, b) => a.startChannel - b.startChannel);
+            // 5 nodes of 3 pixels and the black one are 16 pixels; H follows them.
+            expect(all.reduce((n, i) => n + (i.name === 'G' ? i.nodeCount : 0), 0)).toBe(16);
+            expect(all.reduce((n, i) => n + (i.name === 'H' ? i.nodeCount : 0), 0)).toBe(5);
+            expect(all.map((i) => i.startChannel)).toEqual([...all.map((i) => i.startChannel)].sort((a, b) => a - b));
+            expect(all.findIndex((i) => i.name === 'H')).toBeGreaterThan(all.findIndex((i) => i.name === 'G'));
+            for (const i of all) {
+                expect(i.playerWired).toBe(true);
+                expect(i.zigZag).toBeUndefined();
+            }
+            const g = all.find((i) => i.name === 'G')!;
+            const h = all.find((i) => i.name === 'H')!;
+            // What G's connection sets is the player's whoever manages the controller.
+            expect(g).toMatchObject({ gamma: 1, groupCount: 1 });
+            if (ctrls === managed) {
+                expect(g).toMatchObject({ brightness: 100, colorOrder: 'RGB' });
+                expect(h).toMatchObject({ brightness: 100, gamma: 1, colorOrder: 'RGB', groupCount: 1 });
+            } else {
+                // What nobody set stays the controller's own: not sent.
+                expect(g.brightness).toBeUndefined();
+                expect(g.colorOrder).toBeUndefined();
+                for (const k of ['brightness', 'gamma', 'colorOrder', 'groupCount'] as const) expect(h[k]).toBeUndefined();
+            }
+        }
     });
 });
 

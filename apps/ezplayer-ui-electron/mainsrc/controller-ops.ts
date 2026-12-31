@@ -1158,14 +1158,20 @@ async function runAction(
 }
 
 /**
- * Null pixels and reversal on strings the player wires are the player's: it
- * sends the black pixels and turns the nodes round itself.  An unset setting
+ * Null pixels, reversal and zig-zag on strings the player wires are the
+ * player's: it sends the black pixels and turns the nodes round itself.  An unset setting
  * means "leave the controller's as it is", which here would leave whatever
  * the string in that place had before the rewiring, so these are set outright.
  * A string counts when every model on it is player-wired.
  */
 export function stampPlayerWired<
-    S extends { nullPixels?: number; endNullPixels?: number; reverse?: boolean; models?: { name: string }[] },
+    S extends {
+        nullPixels?: number;
+        endNullPixels?: number;
+        reverse?: boolean;
+        zigZag?: number;
+        models?: { name: string }[];
+    },
 >(ports: (S & { virtualStrings?: (S & { isDummy?: boolean })[] })[], intents: ControllerModelIntent[]): void {
     const wired = new Set(intents.filter((i) => i.playerWired).map((i) => i.name));
     if (!wired.size) return;
@@ -1174,6 +1180,7 @@ export function stampPlayerWired<
         s.nullPixels ??= 0;
         s.endNullPixels ??= 0;
         s.reverse ??= false;
+        s.zigZag ??= 0;
     };
     for (const p of ports) {
         const strings = (p.virtualStrings ?? []).filter((vs) => !vs.isDummy);

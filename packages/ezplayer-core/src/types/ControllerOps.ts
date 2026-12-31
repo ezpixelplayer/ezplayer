@@ -1255,6 +1255,12 @@ export interface ControllerPortIntent {
     modelLabels?: string[];
     /** Pixels expected ON THIS PORT (landing strings only, not whole-model totals). */
     pixels: number;
+    /**
+     * The pixels those light, when the controller repeats some of them (a
+     * group count): what a device that counts lit pixels reports for the port.
+     * Absent when it is the same number.
+     */
+    litPixels?: number;
     /** Channels those pixels take, when known. A one-channel node is a pixel to
      *  the layout and a third of one to a controller, so a count in channels is
      *  what the two sides can agree on. */

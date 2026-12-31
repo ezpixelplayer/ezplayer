@@ -622,6 +622,7 @@ describe('stampPlayerWired', () => {
             nullPixels?: number;
             endNullPixels?: number;
             reverse?: boolean;
+            zigZag?: number;
             isDummy?: boolean;
         }
         const vs = (...names: string[]): S => ({ models: names.map((name) => ({ name })) });
@@ -635,9 +636,11 @@ describe('stampPlayerWired', () => {
             [0, 0, false],
             [0, 0, false],
         ]);
-        expect(ports[0]).toMatchObject({ nullPixels: 0, endNullPixels: 0, reverse: false });
+        expect(ports[0]).toMatchObject({ nullPixels: 0, endNullPixels: 0, reverse: false, zigZag: 0 });
+        expect(ports[0].virtualStrings![0].zigZag).toBe(0);
         // X is as xLights has it: nothing said, so the controller keeps its own.  What is said stays.
         expect(ports[1].virtualStrings![0].nullPixels).toBeUndefined();
+        expect(ports[1].virtualStrings![0].zigZag).toBeUndefined();
         expect(ports[1].virtualStrings![1]).toMatchObject({ nullPixels: 2, endNullPixels: 0, reverse: false });
         expect(ports[1].nullPixels).toBeUndefined();
         expect(ports[2]).toMatchObject({ nullPixels: 0, reverse: false });

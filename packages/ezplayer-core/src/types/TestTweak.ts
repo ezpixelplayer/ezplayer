@@ -152,8 +152,9 @@ export interface ModelPortChunk {
     /** Smart remote / receiver on the port, 0 for none. */
     smartRemote?: number;
     /**
-     * Zeroed pixels before / after the chunk on the wire.  The player sends
-     * them and the controller is told to expect a longer string.
+     * Zeroed pixels before / after the chunk on the wire, counted as pixels
+     * (a grouped model's nodes take several each; these take one).  The player
+     * sends them and the controller is told to expect a longer string.
      */
     nullBefore?: number;
     nullAfter?: number;
@@ -266,7 +267,8 @@ function normalizeChunk(v: unknown): ModelPortChunk | undefined {
         nodeCount,
         controller: typeof v.controller === 'string' ? v.controller.slice(0, 200) : '',
         port: int(v.port, 0, 4096) ?? 0,
-        order: int(v.order, 0, 1e6) ?? 0,
+        // Not always whole: a string of many runs (a zig-zag) has them fitted in between its neighbours' numbers.
+        order: num(v.order, 0, 1e6) ?? 0,
     };
     const sr = int(v.smartRemote, 0, 64);
     if (sr) c.smartRemote = sr;
@@ -883,7 +885,7 @@ export interface PortChain {
  * document, grouped by (controller, port, smart remote) and sorted by order,
  * then by model name and node so equal numbers are still deterministic.
  */
-export function portChains(doc: TestTweakDoc): PortChain[] {
+export function portChains(doc: TestTweakDoc, groupCountOf?: (model: string) => number | undefined): PortChain[] {
     const byKey = new Map<string, PortChain>();
     for (const model of Object.keys(doc.models).sort()) {
         const chunks = doc.models[model].chunks;
@@ -898,7 +900,8 @@ export function portChains(doc: TestTweakDoc): PortChain[] {
                 byKey.set(key, chain);
             }
             chain.entries.push({ model, chunkIndex, chunk });
-            chain.pixels += chunk.nodeCount + (chunk.nullBefore ?? 0) + (chunk.nullAfter ?? 0);
+            const group = Math.max(1, groupCountOf?.(model) ?? 1);
+            chain.pixels += chunk.nodeCount * group + (chunk.nullBefore ?? 0) + (chunk.nullAfter ?? 0);
         });
     }
     const chains = [...byKey.values()];
@@ -1005,11 +1008,19 @@ export interface TweakModelInfo {
     xlDimPerColor?: boolean;
     /**
      * Color order, brightness (percent) and gamma on the model's xLights controller connection.
-     * These are the controller's to apply, on top of what the player sends.
+     * These are the controller's to apply, on top of what the player sends, until the model
+     * is rewired here: then the player applies them and the controller is told not to.
      */
     xlColorOrder?: string;
     xlBrightness?: number;
     xlGamma?: number;
+    /**
+     * Pixels per node on the model's xLights controller connection, when more than one: the
+     * controller repeats each node that many times.  Once the model is rewired here the
+     * player does the repeating, and a node takes that many pixels of a port and of the
+     * controller's channels.
+     */
+    xlGroupCount?: number;
 }
 
 /** An xLights model group with the groups inside it resolved away, offered for copying into a test group. */
@@ -1067,6 +1078,12 @@ export interface WiringModel {
     spans: { nodeStart: number; nodeCount: number; channel: number }[];
     /** The model's xLights wiring as chunks (see TweakModelInfo.xlChunks); absent when it is not on a pixel port. */
     xlChunks?: ModelPortChunk[];
+    /**
+     * Pixels each node takes on the wire, when more than one.  In the xLights
+     * wiring the controller repeats the node; in a plan the player sends the
+     * repeats, so a planned node takes this many positions.
+     */
+    groupCount?: number;
 }
 
 /** Channels of a controller that nothing in the layout uses, absolute 1-based. */
@@ -1106,6 +1123,8 @@ export interface WiredString {
     nullAfter?: number;
     /** The nodes go out last to first.  Done by the player. */
     reverse?: boolean;
+    /** Each node goes out this many times in a row, on channels of its own each time.  Done by the player. */
+    groupCount?: number;
 }
 
 export interface WiringPlan {
@@ -1144,7 +1163,10 @@ export interface WiringPlan {
  *
  * Zeroed/nulled pixels are positions like any other: the player sends them, so they
  * take channels from the pool.  Dropped nodes take none.  `spare`, the
- * channels of each controller that nothing uses, joins the pool.
+ * channels of each controller that nothing uses, joins the pool.  A grouped
+ * model's node takes `groupCount` positions, since the player sends each
+ * repeat, where in the xLights layout it took one: such a model needs more
+ * channels planned than it had.
  *
  * When a controller's pool runs out the controller grows: the rest go on the
  * channels after its last, and the plan says how many it now needs
@@ -1223,17 +1245,19 @@ export function planChunkWiring(
             for (const e of chain.entries) {
                 const m = byName.get(e.model)!;
                 const cpn = m.channelsPerNode;
+                const group = Math.max(1, Math.floor(m.groupCount ?? 1));
                 // The chunk on the wire is black, nodes, black; a piece is what fits one free block.
                 let before = e.chunk.nullBefore ?? 0;
                 let left = e.chunk.nodeCount;
                 let after = e.chunk.nullAfter ?? 0;
                 while (before + left + after > 0) {
-                    // Skip blocks too small for even one position.
-                    while (pool.length && pool[0].count < cpn) pool.shift();
+                    // Skip blocks too small for what comes next: one black position, or one node with its repeats.
+                    const next = (before > 0 ? 1 : left > 0 ? group : 1) * cpn;
+                    while (pool.length && pool[0].count < next) pool.shift();
                     if (!pool.length && range) {
                         // Out of room: the controller takes what is left of the chunk on new channels at its end.
                         const at = ends.get(range.name) ?? range.startChannel + range.channels;
-                        const count = (before + left + after) * cpn;
+                        const count = (before + left * group + after) * cpn;
                         pool.push({ channel: at, count });
                         ends.set(range.name, at + count);
                     }
@@ -1245,8 +1269,8 @@ export function planChunkWiring(
                     let room = Math.floor(block.count / cpn);
                     const nb = Math.min(before, room);
                     room -= nb;
-                    const take = before === nb ? Math.min(left, room) : 0;
-                    room -= take;
+                    const take = before === nb ? Math.min(left, Math.floor(room / group)) : 0;
+                    room -= take * group;
                     const na = before === nb && take === left ? Math.min(after, room) : 0;
                     const done = e.chunk.nodeCount - left;
                     strings.push({
@@ -1262,8 +1286,9 @@ export function planChunkWiring(
                         ...(nb ? { nullBefore: nb } : {}),
                         ...(na ? { nullAfter: na } : {}),
                         ...(e.chunk.reverse ? { reverse: true } : {}),
+                        ...(group > 1 && take ? { groupCount: group } : {}),
                     });
-                    const used = (nb + take + na) * cpn;
+                    const used = (nb + take * group + na) * cpn;
                     block.channel += used;
                     block.count -= used;
                     before -= nb;

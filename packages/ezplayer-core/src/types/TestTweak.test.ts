@@ -526,6 +526,29 @@ describe('planChunkWiring', () => {
         expect(moved.carried).toEqual([]);
     });
 
+    it('keeps a position number that is not whole', () => {
+        const doc = normalizeTestTweakDoc({ models: { A: { chunks: [{ ...chunk(0, 100, 1, 10), order: 20.643 }] } } });
+        expect(doc.models.A.chunks![0].order).toBe(20.643);
+    });
+
+    it("gives a grouped model's node as many positions as it has pixels, and never cuts one", () => {
+        // B's nodes are 4 pixels each: 50 nodes are 200 pixels, 600 channels, where the layout gave it 150.
+        const grouped = models.map((m) => (m.name === 'B' ? { ...m, groupCount: 4 } : m));
+        const doc = docOf({ B: { chunks: [{ ...chunk(0, 50, 2, 10), nullBefore: 1, reverse: true }] } });
+        const plan = planChunkWiring(doc, grouped, {}, controllers);
+        expect(plan.problems).toEqual([]);
+        expect(plan.strings.map((s) => [s.nodeStart, s.nodeCount, s.channel, s.nullBefore ?? 0, s.groupCount ?? 1])).toEqual([
+            // Its own 150 channels: the black pixel, then 12 nodes of 12 channels; the 5 left over hold no node.
+            [38, 12, 301, 1, 4],
+            // The other 38 nodes follow on at the controller's end.
+            [0, 38, 451, 0, 4],
+        ]);
+        expect(plan.resized).toEqual([{ controller: 'C1', channels: 450 + 38 * 12, xlChannels: 450 }]);
+        // On a port the model counts its pixels.
+        expect(portChains(doc, (m) => (m === 'B' ? 4 : 1))[0].pixels).toBe(201);
+        expect(portChains(doc)[0].pixels).toBe(51);
+    });
+
     it('counts the models that are not rewired when finding the end of a port', () => {
         const info = (name: string, order: number): TweakModelInfo => ({
             name,

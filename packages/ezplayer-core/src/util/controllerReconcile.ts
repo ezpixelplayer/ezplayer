@@ -250,9 +250,11 @@ export function portCountAgrees(
     intendedChannels: number | undefined,
     actualPixels: number | undefined,
     actualColorOrder?: string,
+    /** The pixels the port lights when the controller repeats some: a device may count those instead. */
+    intendedLitPixels?: number,
 ): boolean {
     if (intendedPixels === undefined || actualPixels === undefined) return true;
-    if (intendedPixels === actualPixels) return true;
+    if (intendedPixels === actualPixels || intendedLitPixels === actualPixels) return true;
     if (intendedChannels === undefined) return false;
     return Math.ceil(intendedChannels / devicePixelWidth(actualColorOrder)) === actualPixels;
 }
@@ -416,7 +418,15 @@ export function reconcilePorts(
             row.actualChannels = devicePortChannels(a);
             const intendedStart = intendedStarts.get(a.port);
             if (!active) row.drift = 'missing';
-            else if (!portCountAgrees(row.intendedPixels, row.intendedChannels, a.pixels, a.colorOrder))
+            else if (
+                !portCountAgrees(
+                    row.intendedPixels,
+                    row.intendedChannels,
+                    a.pixels,
+                    a.colorOrder,
+                    intentByPort.get(a.port)?.litPixels,
+                )
+            )
                 row.drift = 'count';
             else if (
                 intendedStart !== undefined &&

@@ -87,7 +87,11 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
     const [cutAt, setCutAt] = useState<Record<number, string>>({});
     const model = selectedModels.length === 1 ? models.find((m) => m.name === selectedModels[0]) : undefined;
     const chunks = model ? doc.models[model.name]?.chunks : undefined;
-    const chains = useMemo(() => portChains(doc), [doc]);
+    // A grouped model's node is several pixels of a port once the player wires it.
+    const chains = useMemo(() => {
+        const groups = new Map(models.map((m) => [m.name, m.xlGroupCount]));
+        return portChains(doc, (name) => groups.get(name));
+    }, [doc, models]);
     const dupes = useMemo(() => duplicateOrders(chains), [chains]);
 
     const setChunks = (name: string, next: ModelPortChunk[] | undefined) =>
@@ -145,6 +149,7 @@ export const WiringPanel: React.FC<WiringPanelProps> = ({
                     <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1, mb: 1 }}>
                         <Typography variant="subtitle2">
                             {model.name} · {model.nodeCount} px
+                            {model.xlGroupCount ? ` × ${model.xlGroupCount} on the wire` : ''}
                         </Typography>
                         <Typography variant="body2" color="text.secondary">
                             xLights:{' '}

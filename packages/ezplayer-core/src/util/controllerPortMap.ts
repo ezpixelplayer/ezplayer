@@ -47,6 +47,8 @@ export interface PortMapString {
     nodeCount?: number;
     /** Channels the string takes; undefined when unknown. */
     channels?: number;
+    /** Pixels the controller lights for each of the string's, when more than one. */
+    groupCount?: number;
     protocol?: string;
     /** Settings the layout sets on the string, when it does. */
     colorOrder?: string;
@@ -250,11 +252,13 @@ export function expandIntentStrings(intents: ControllerModelIntent[]): PortMapSt
                 nodeCount: n === 1 ? mi.nodeCount : counts![i],
                 channels: intentStringChannels(mi, i, n),
                 protocol: mi.protocol,
+                ...(mi.groupCount !== undefined && mi.groupCount > 1 ? { groupCount: mi.groupCount } : {}),
                 ...(mi.colorOrder !== undefined ? { colorOrder: mi.colorOrder } : {}),
                 ...(mi.brightness !== undefined ? { brightness: mi.brightness } : {}),
                 ...(mi.gamma !== undefined ? { gamma: mi.gamma } : {}),
-                ...(mi.nullPixels !== undefined ? { nullPixels: mi.nullPixels } : {}),
-                ...(mi.endNullPixels !== undefined ? { endNullPixels: mi.endNullPixels } : {}),
+                // A string the player wires has its black pixels in the data: the controller is to add none.
+                ...(mi.nullPixels !== undefined || mi.playerWired ? { nullPixels: mi.nullPixels ?? 0 } : {}),
+                ...(mi.endNullPixels !== undefined || mi.playerWired ? { endNullPixels: mi.endNullPixels ?? 0 } : {}),
             });
         }
     }
@@ -305,11 +309,14 @@ export function portIntentFromModelIntents(intents: ControllerModelIntent[]): Co
         const channels = sumKnown(ss.map((s) => s.channels));
         // A device reports one set of settings per port: its first string's.
         const first = ss[0];
+        const pixels = ss.reduce((sum, s) => sum + (s.nodeCount ?? 0), 0);
+        const litPixels = ss.reduce((sum, s) => sum + (s.nodeCount ?? 0) * (s.groupCount ?? 1), 0);
         out.push({
             port,
             models,
             modelLabels: models.map((m) => portModelLabel(m, perModel.get(m)!)),
-            pixels: ss.reduce((sum, s) => sum + (s.nodeCount ?? 0), 0),
+            pixels,
+            ...(litPixels !== pixels ? { litPixels } : {}),
             ...(channels !== undefined ? { channels } : {}),
             protocol: ss.find((s) => s.protocol)?.protocol,
             ...(starts.length ? { startChannel: Math.min(...starts) } : {}),
@@ -417,9 +424,12 @@ export function buildPortMap(
     // Rows run contiguously from 1 to the max port either side touches.
     const intendedByPort = new Map<number, number>();
     const channelsByPort = new Map<number, number | undefined>();
+    // With the controller's repeats counted: what a device that counts lit pixels has for the port.
+    const litByPort = new Map<number, number>();
     if (modelIntents?.length) {
         for (const s of strings) {
             intendedByPort.set(s.port, (intendedByPort.get(s.port) ?? 0) + (s.nodeCount ?? 0));
+            litByPort.set(s.port, (litByPort.get(s.port) ?? 0) + (s.nodeCount ?? 0) * (s.groupCount ?? 1));
             channelsByPort.set(
                 s.port,
                 sumKnown([channelsByPort.has(s.port) ? channelsByPort.get(s.port) : 0, s.channels]),
@@ -430,6 +440,7 @@ export function buildPortMap(
             if (pi.models.length || pi.pixels) {
                 intendedByPort.set(pi.port, pi.pixels);
                 channelsByPort.set(pi.port, pi.channels);
+                if (pi.litPixels !== undefined) litByPort.set(pi.port, pi.litPixels);
             }
         }
     }
@@ -462,7 +473,7 @@ export function buildPortMap(
             drift:
                 haveActual &&
                 haveIntent &&
-                !portCountAgrees(intended ?? 0, intendedChannels, actualPixels ?? 0, act?.colorOrder),
+                !portCountAgrees(intended ?? 0, intendedChannels, actualPixels ?? 0, act?.colorOrder, litByPort.get(p)),
         });
     }
 
